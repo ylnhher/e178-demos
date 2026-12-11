@@ -78,6 +78,7 @@
     const frame = document.getElementById("frame");
     const statusEl = document.getElementById("status");
     let officeReady = false;
+    let slideKey = "default";
 
     function showStatus(msg, color = "#16a34a") {
       statusEl.style.color = color;
@@ -98,30 +99,51 @@
       return url;
     }
 
-    function persist(key, value) {
-      try { localStorage.setItem("htmlWebViewer_" + key, JSON.stringify(value)); } catch (e) {}
-
-      if (officeReady && window.Office && Office.context && Office.context.document) {
-        Office.context.document.settings.set(key, value);
-        Office.context.document.settings.saveAsync((result) => {
-          if (result.status === Office.AsyncResultStatus.Succeeded) {
-            showStatus("Saved ✓", "#16a34a");
-          } else {
-            showStatus("Saved locally", "#d97706");
-          }
-        });
-      } else {
-        showStatus("Saved locally", "#d97706");
+    function detectSlideId(callback) {
+      if (!officeReady || !window.Office || !Office.context || !Office.context.document) {
+        callback("default");
+        return;
       }
+      Office.context.document.getSelectedDataAsync(Office.CoercionType.SlideRange, (res) => {
+        if (res.status === Office.AsyncResultStatus.Succeeded &&
+            res.value && res.value.slides && res.value.slides.length > 0) {
+          callback("slide_" + res.value.slides[0].id);
+        } else {
+          callback("default");
+        }
+      });
     }
 
-    function readSaved(key) {
+    function persist(baseKey, value) {
+      detectSlideId((id) => {
+        slideKey = id;
+        const scopedKey = baseKey + "_" + slideKey;
+
+        try { localStorage.setItem("htmlWebViewer_" + scopedKey, JSON.stringify(value)); } catch (e) {}
+
+        if (officeReady && window.Office && Office.context && Office.context.document) {
+          Office.context.document.settings.set(scopedKey, value);
+          Office.context.document.settings.saveAsync((result) => {
+            if (result.status === Office.AsyncResultStatus.Succeeded) {
+              showStatus("Saved (" + slideKey + ") ✓", "#16a34a");
+            } else {
+              showStatus("Saved locally", "#d97706");
+            }
+          });
+        } else {
+          showStatus("Saved locally", "#d97706");
+        }
+      });
+    }
+
+    function readSaved(baseKey, id) {
+      const scopedKey = baseKey + "_" + id;
       if (officeReady && window.Office && Office.context && Office.context.document) {
-        const val = Office.context.document.settings.get(key);
+        const val = Office.context.document.settings.get(scopedKey);
         if (val !== null && val !== undefined) return val;
       }
       try {
-        const raw = localStorage.getItem("htmlWebViewer_" + key);
+        const raw = localStorage.getItem("htmlWebViewer_" + scopedKey);
         return raw !== null ? JSON.parse(raw) : null;
       } catch (e) {
         return null;
@@ -143,13 +165,15 @@
     });
 
     function loadInitialState() {
-      const savedUrl = readSaved("savedDemoUrl");
-      const hideBar = readSaved("hideToolbar");
-      applyUrl(savedUrl || DEFAULT_DEMO);
-      if (hideBar) document.body.classList.add("clean-mode");
+      detectSlideId((id) => {
+        slideKey = id;
+        const savedUrl = readSaved("savedDemoUrl", slideKey);
+        const hideBar = readSaved("hideToolbar", slideKey);
+        applyUrl(savedUrl || DEFAULT_DEMO);
+        if (hideBar) document.body.classList.add("clean-mode");
+      });
     }
 
-    // Dynamically load Office.js and wait for it to finish before initializing
     const officeScript = document.createElement("script");
     officeScript.src = "https://" + ["appsforoffice", "microsoft", "com"].join(".") + "/lib/1/hosted/office.js";
     officeScript.onload = () => {
