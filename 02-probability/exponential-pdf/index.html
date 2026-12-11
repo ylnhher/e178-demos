@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Exponential Distribution PDF Widget</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --card: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --accent-fill: rgba(37, 99, 235, 0.22);
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .container {
+      width: 100%;
+      max-width: 920px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 12px;
+      gap: 8px;
+    }
+    .header h2 { margin: 0; font-size: 1.25rem; }
+    .formula { font-size: 0.95rem; color: var(--muted); font-weight: 500; }
+    .main {
+      display: grid;
+      grid-template-columns: 1fr 270px;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 720px) {
+      .main { grid-template-columns: 1fr; }
+    }
+    canvas {
+      width: 100%;
+      height: 340px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: block;
+    }
+    .controls {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .control-group label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.88rem;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .control-group span.val { color: var(--accent); font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .stats {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .stat-box {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .stat-label { font-size: 0.78rem; color: var(--muted); }
+    .stat-value { font-size: 1.15rem; font-weight: 700; color: var(--accent); margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h2>Exponential Probability Density Function (PDF)</h2>
+      <div class="formula">f(t) = &lambda;e<sup>&minus;&lambda;t</sup> &nbsp;|&nbsp; P(a &le; T &le; b) = e<sup>&minus;&lambda;a</sup> &minus; e<sup>&minus;&lambda;b</sup></div>
+    </div>
+
+    <div class="main">
+      <canvas id="pdfChart"></canvas>
+
+      <div class="controls">
+        <div class="control-group">
+          <label>Rate (&lambda; events/yr) <span class="val" id="lambdaVal">0.020</span></label>
+          <input type="range" id="lambdaSlider" min="0.005" max="0.100" step="0.001" value="0.020" />
+        </div>
+
+        <div class="control-group">
+          <label>Start Time (a) <span class="val" id="aVal">0 yrs</span></label>
+          <input type="range" id="aSlider" min="0" max="150" step="1" value="0" />
+        </div>
+
+        <div class="control-group">
+          <label>End Time (b) <span class="val" id="bVal">50 yrs</span></label>
+          <input type="range" id="bSlider" min="0" max="150" step="1" value="50" />
+        </div>
+
+        <div class="stats">
+          <div class="stat-box">
+            <div class="stat-label">Shaded Probability P(a &le; T &le; b)</div>
+            <div class="stat-value" id="probOut">63.2%</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Mean Recurrence Time (1 / &lambda;)</div>
+            <div class="stat-value" id="meanOut" style="color: #0f172a;">50.0 yrs</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("pdfChart");
+    const ctx = canvas.getContext("2d");
+
+    const lambdaSlider = document.getElementById("lambdaSlider");
+    const aSlider = document.getElementById("aSlider");
+    const bSlider = document.getElementById("bSlider");
+
+    const lambdaVal = document.getElementById("lambdaVal");
+    const aVal = document.getElementById("aVal");
+    const bVal = document.getElementById("bVal");
+    const probOut = document.getElementById("probOut");
+    const meanOut = document.getElementById("meanOut");
+
+    const tMax = 150;
+
+    function draw() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.scale(dpr, dpr);
+
+      const W = rect.width;
+      const H = rect.height;
+      const pad = { top: 24, right: 24, bottom: 42, left: 54 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+
+      const lambda = parseFloat(lambdaSlider.value);
+      let a = parseFloat(aSlider.value);
+      let b = parseFloat(bSlider.value);
+
+      if (a > b) {
+        b = a;
+        bSlider.value = b;
+      }
+
+      lambdaVal.textContent = lambda.toFixed(3);
+      aVal.textContent = `${a} yrs`;
+      bVal.textContent = `${b} yrs`;
+
+      const prob = Math.exp(-lambda * a) - Math.exp(-lambda * b);
+      probOut.textContent = `${(prob * 100).toFixed(1)}%`;
+      meanOut.textContent = `${(1 / lambda).toFixed(1)} yrs`;
+
+      const yMax = Math.max(0.05, Math.ceil(lambda * 1.15 * 100) / 100);
+
+      const toX = (t) => pad.left + (t / tMax) * plotW;
+      const toY = (y) => pad.top + plotH - (y / yMax) * plotH;
+
+      ctx.clearRect(0, 0, W, H);
+
+      // Grid lines
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 5; i++) {
+        const yVal = (yMax / 5) * i;
+        const yPos = toY(yVal);
+        ctx.beginPath();
+        ctx.moveTo(pad.left, yPos);
+        ctx.lineTo(W - pad.right, yPos);
+        ctx.stroke();
+
+        ctx.fillStyle = "#64748b";
+        ctx.font = "12px sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillText(yVal.toFixed(3), pad.left - 8, yPos + 4);
+      }
+
+      for (let t = 0; t <= tMax; t += 30) {
+        const xPos = toX(t);
+        ctx.beginPath();
+        ctx.moveTo(xPos, pad.top);
+        ctx.lineTo(xPos, pad.top + plotH);
+        ctx.stroke();
+
+        ctx.fillStyle = "#64748b";
+        ctx.font = "12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(t, xPos, pad.top + plotH + 18);
+      }
+
+      // Shaded area [a, b]
+      if (b > a) {
+        ctx.fillStyle = "rgba(37, 99, 235, 0.22)";
+        ctx.beginPath();
+        ctx.moveTo(toX(a), toY(0));
+        const steps = 120;
+        for (let i = 0; i <= steps; i++) {
+          const t = a + ((b - a) * i) / steps;
+          const y = lambda * Math.exp(-lambda * t);
+          ctx.lineTo(toX(t), toY(y));
+        }
+        ctx.lineTo(toX(b), toY(0));
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // PDF Curve
+      ctx.strokeStyle = "#2563eb";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let px = 0; px <= plotW; px++) {
+        const t = (px / plotW) * tMax;
+        const y = lambda * Math.exp(-lambda * t);
+        const xPos = pad.left + px;
+        const yPos = toY(y);
+        if (px === 0) ctx.moveTo(xPos, yPos);
+        else ctx.lineTo(xPos, yPos);
+      }
+      ctx.stroke();
+
+      // Axes
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, pad.top);
+      ctx.lineTo(pad.left, pad.top + plotH);
+      ctx.lineTo(W - pad.right, pad.top + plotH);
+      ctx.stroke();
+
+      // Axis labels
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "600 12px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Time t (Years)", pad.left + plotW / 2, H - 6);
+
+      ctx.save();
+      ctx.translate(14, pad.top + plotH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText("Density f(t)", 0, 0);
+      ctx.restore();
+    }
+
+    [lambdaSlider, aSlider, bSlider].forEach((el) => el.addEventListener("input", draw));
+    window.addEventListener("resize", draw);
+    draw();
+  </script>
+</body>
+</html>
