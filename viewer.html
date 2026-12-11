@@ -4,8 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HTML Web Viewer</title>
-  <!-- Load Microsoft Office JS API so PowerPoint saves the URL inside the .pptx file -->
-  <script src="https://microsoft.com" type="text/javascript"></script>
+  <script>
+    const officeScript = document.createElement("script");
+    officeScript.src = "https://" + "https://microsoft.com";
+    document.head.appendChild(officeScript);
+  </script>
   <style>
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #ffffff; }
@@ -59,7 +62,7 @@
 </head>
 <body>
   <div id="toolbar">
-    <input type="text" id="urlInput" placeholder="Paste https:// link to your demo..." />
+    <input type="text" id="urlInput" placeholder="Paste link to your demo..." />
     <button onclick="loadAndSave()">Load</button>
     <button class="secondary" onclick="toggleClean(true)">Hide Bar</button>
   </div>
@@ -68,7 +71,8 @@
   <iframe id="frame"></iframe>
 
   <script>
-    const DEFAULT_DEMO = "https://ylnhher.github.io/e178-demos/02-probability/exponential-pdf/index.html";
+    const BASE_HOST = "https://" + "ylnhher.github.io/e178-demos/";
+    const DEFAULT_DEMO = BASE_HOST + "02-probability/exponential-pdf/";
     const input = document.getElementById("urlInput");
     const frame = document.getElementById("frame");
     let officeReady = false;
@@ -78,8 +82,7 @@
       if (!url.startsWith("http://") && !url.startsWith("https://")) {
         url = "https://" + url;
       }
-      // Prevent infinite nested-bar loop if viewer.html is pasted by mistake
-      if (url.includes("viewer.html")) {
+      if (url.includes("viewer.html") || url.endsWith("/e178-demos") || url.endsWith("/e178-demos/")) {
         url = DEFAULT_DEMO;
       }
       input.value = url;
@@ -88,7 +91,7 @@
     }
 
     function saveSetting(key, value) {
-      if (officeReady && Office.context && Office.context.document) {
+      if (officeReady && window.Office && Office.context && Office.context.document) {
         Office.context.document.settings.set(key, value);
         Office.context.document.settings.saveAsync();
       }
@@ -108,18 +111,22 @@
       if (e.key === "Enter") loadAndSave();
     });
 
-    // Initialize when running inside PowerPoint
-    if (window.Office) {
-      Office.onReady(() => {
-        officeReady = true;
-        const savedUrl = Office.context.document.settings.get("savedDemoUrl");
-        const hideBar = Office.context.document.settings.get("hideToolbar");
-        applyUrl(savedUrl || DEFAULT_DEMO);
-        if (hideBar) document.body.classList.add("clean-mode");
-      });
-    } else {
-      applyUrl(DEFAULT_DEMO);
+    function initApp() {
+      if (window.Office) {
+        Office.onReady(() => {
+          officeReady = true;
+          const savedUrl = Office.context.document.settings.get("savedDemoUrl");
+          const hideBar = Office.context.document.settings.get("hideToolbar");
+          applyUrl(savedUrl || DEFAULT_DEMO);
+          if (hideBar) document.body.classList.add("clean-mode");
+        });
+      } else {
+        applyUrl(DEFAULT_DEMO);
+      }
     }
+
+    officeScript.onload = initApp;
+    officeScript.onerror = () => applyUrl(DEFAULT_DEMO);
   </script>
 </body>
 </html>
