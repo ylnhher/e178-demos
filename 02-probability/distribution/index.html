@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parametric families of pdfs</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f3f4f6;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --grid: #c4c8ce;
+    --axis: #2b2f36;
+    --curve: #1f77b4;
+    --dot: #e5322d;
+    --base: #d62728;
+    --mean: #7a2bb8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111317;
+      --card: #1b1e24;
+      --ink: #e9ebef;
+      --muted: #9aa2ad;
+      --border: #2c3038;
+      --grid: #3b414a;
+      --axis: #cfd4db;
+      --curve: #4aa3df;
+      --dot: #ff5c57;
+      --base: #ff5c57;
+      --mean: #b88af0;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .app {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 24px 16px 40px;
+  }
+  h1 {
+    font-size: 1.35rem;
+    font-weight: 600;
+    margin: 0 0 16px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 18px 24px;
+    align-items: end;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+  }
+  .ctl { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .ctl label {
+    font-size: 0.95rem;
+    font-variant-numeric: tabular-nums;
+    min-height: 1.3em;
+  }
+  .ctl .name { color: var(--muted); font-size: 0.8rem; letter-spacing: 0.02em; text-transform: uppercase; }
+  .ctl.disabled { opacity: 0.4; }
+  select {
+    font: inherit;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+  }
+  input[type="range"] { width: 100%; accent-color: var(--curve); margin: 0; }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.95rem;
+    padding-bottom: 4px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .chk input { accent-color: var(--mean); width: 16px; height: 16px; margin: 0; }
+
+  .plot { overflow: hidden; }
+  svg { display: block; }
+  svg text { fill: var(--ink); font-family: inherit; }
+</style>
+</head>
+<body>
+<main class="app">
+  <h1>Parametric families of pdfs</h1>
+
+  <section class="card controls">
+    <div class="ctl">
+      <span class="name">Family</span>
+      <select id="family" aria-label="Distribution family"></select>
+    </div>
+    <div class="ctl" id="ctl1">
+      <label for="scale1" id="label1"></label>
+      <input type="range" id="scale1" min="0" max="100" step="1" value="0">
+    </div>
+    <div class="ctl" id="ctl2">
+      <label for="scale2" id="label2"></label>
+      <input type="range" id="scale2" min="0" max="100" step="1" value="0">
+    </div>
+    <label class="chk">
+      <input type="checkbox" id="meanstd">
+      Show mean and stddev
+    </label>
+  </section>
+
+  <section class="card plot" id="wrap">
+    <svg id="plot" role="img" aria-label="Probability distribution plot"></svg>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------- helpers
+  const linspace = (a, b, n) => Array.from({ length: n }, (_, i) => a + (b - a) * i / (n - 1));
+  // Python's round() rounds half to even; JS Math.round() rounds half up.
+  const pyRound = x => {
+    const r = Math.round(x);
+    return (Math.abs(x % 1) === 0.5 && r % 2 !== 0) ? r - 1 : r;
+  };
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const fmt2 = v => v.toFixed(2).replace(/^-0\.00$/, '0.00').replace('-', '−');
+  const fmtTick = v => String(Math.round(v * 100) / 100).replace('-', '−');
+
+  // ---------------------------------------------------- distribution catalog
+  const NAMES = ['Bernoulli', 'Binomial', 'Exponential', 'Continuous uniform', 'Discrete uniform', 'Gaussian'];
+
+  const INFO = {
+    'Bernoulli': {
+      numparam: 1,
+      p1: { sym: 's', range: [0, 1], nom: 0.2 },
+      ylim: [-0.1, 1.1],
+    },
+    'Binomial': {
+      numparam: 2,
+      p1: { sym: 'n', range: [1, 35], nom: 5 },
+      p2: { sym: 's', range: [0, 1], nom: 0.2 },
+      ylim: [-0.1, 1.1],
+    },
+    'Exponential': {
+      numparam: 1,
+      p1: { sym: 'λ', range: [0.01, 4], nom: 1.0 },
+      ylim: [-0.1, 1],
+    },
+    'Continuous uniform': {
+      numparam: 2,
+      p1: { sym: 'lower', range: [-6, -0.01], nom: -1.0 },
+      p2: { sym: 'upper', range: [0.01, 6], nom: 1.0 },
+      ylim: [-0.1, 1],
+    },
+    'Discrete uniform': {
+      numparam: 2,
+      p1: { sym: 'lower', range: [-6, -0.01], nom: -1.0 },
+      p2: { sym: 'upper', range: [0.01, 6], nom: 1.0 },
+      ylim: [-0.1, 0.3],
+    },
+    'Gaussian': {
+      numparam: 2,
+      p1: { sym: 'μ', range: [-5, 5], nom: 0 },
+      p2: { sym: 'σ²', range: [0.01, 9], nom: 1 },
+      ylim: [-0.1, 1],
+    },
+  };
+
+  // log-factorial table for the binomial pmf (n <= 35)
+  const LF = [0];
+  for (let i = 1; i <= 64; i++) LF[i] = LF[i - 1] + Math.log(i);
+
+  function binomPmf(n, p) {
+    const out = [];
+    for (let k = 0; k <= n; k++) {
+      if (p <= 0) out.push(k === 0 ? 1 : 0);
+      else if (p >= 1) out.push(k === n ? 1 : 0);
+      else out.push(Math.exp(LF[n] - LF[k] - LF[n - k] + k * Math.log(p) + (n - k) * Math.log(1 - p)));
+    }
+    return out;
+  }
+
+  // Returns everything the renderer needs: sample points, mean, std, x-limits, ticks.
+  function model(dist, p1, p2) {
+    switch (dist) {
+      case 'Bernoulli': {
+        const p = clamp(p1, 0, 1);
+        return { kind: 'stem', xs: [0, 1], ys: [1 - p, p],
+                 mean: p, std: Math.sqrt(p * (1 - p)),
+                 xlim: [-0.5, 1.5], ticks: [0, 0.5, 1] };
+      }
+      case 'Binomial': {
+        const n = Math.round(p1), p = p2;
+        const xs = Array.from({ length: n + 1 }, (_, k) => k);
+        return { kind: 'stem', xs, ys: binomPmf(n, p),
+                 mean: n * p, std: Math.sqrt(n * p * (1 - p)),
+                 xlim: [-0.5, n + 0.5], ticks: xs, thin: true };
+      }
+      case 'Exponential': {
+        const lam = p1;
+        const xs = linspace(0.01, 4, 200);
+        return { kind: 'line', xs, ys: xs.map(x => lam * Math.exp(-lam * x)),
+                 mean: 1 / lam, std: 1 / lam,
+                 xlim: [0, 4], ticks: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4] };
+      }
+      case 'Continuous uniform': {
+        const a = p1, b = p2;
+        const xs = linspace(-6, 6, 200);
+        return { kind: 'line', xs, ys: xs.map(x => (x >= a && x <= b) ? 1 / (b - a) : 0),
+                 mean: (a + b) / 2, std: (b - a) / Math.sqrt(12),
+                 xlim: [-6, 6], ticks: [-6, -4, -2, 0, 2, 4, 6] };
+      }
+      case 'Discrete uniform': {
+        const xs = linspace(p1, p2, 10);
+        return { kind: 'stem', xs, ys: xs.map(() => 0.1),
+                 mean: (p1 + p2) / 2, std: Math.sqrt(11 / 3) * (p2 - p1) / 6,
+                 xlim: [-6, 6], ticks: [xs[0], xs[xs.length - 1]] };
+      }
+      case 'Gaussian': {
+        const mu = p1, sigma = Math.sqrt(p2);
+        const xs = linspace(-6, 6, 200);
+        const c = 1 / (sigma * Math.sqrt(2 * Math.PI));
+        return { kind: 'line', xs, ys: xs.map(x => c * Math.exp(-0.5 * ((x - mu) / sigma) ** 2)),
+                 mean: mu, std: sigma,
+                 xlim: [-6, 6], ticks: [-6, -4, -2, 0, 2, 4, 6] };
+      }
+    }
+  }
+
+  // --------------------------------------------------- slider <-> parameter
+  function scaleParams(info, p1, p2) {
+    const [a, b] = info.p1.range;
+    const n1 = pyRound(100 * (p1 - a) / (b - a));
+    let n2 = 0;
+    if (info.numparam >= 2) {
+      const [c, d] = info.p2.range;
+      n2 = pyRound(100 * (p2 - c) / (d - c));
+    }
+    return [n1, n2];
+  }
+
+  function descaleParams(dist, info, n1, n2) {
+    const [a, b] = info.p1.range;
+    let p1 = n1 * (b - a) / 100 + a;
+    if (dist === 'Binomial') p1 = pyRound(p1);
+    let p2 = 0;
+    if (info.numparam >= 2) {
+      const [c, d] = info.p2.range;
+      p2 = n2 * (d - c) / 100 + c;
+    }
+    return [p1, p2];
+  }
+
+  function labelStrings(dist, p1, p2) {
+    const info = INFO[dist];
+    const str1 = dist === 'Binomial'
+      ? `${info.p1.sym} (${p1})`
+      : `${info.p1.sym} (${fmt2(p1)})`;
+    const str2 = info.numparam >= 2 ? `${info.p2.sym} (${fmt2(p2)})` : '-';
+    return [str1, str2];
+  }
+
+  // ------------------------------------------------------------------- state
+  const state = { dist: 'Bernoulli', p1: 0, p2: 0, showMS: false };
+
+  const famSel = document.getElementById('family');
+  const scale1 = document.getElementById('scale1');
+  const scale2 = document.getElementById('scale2');
+  const label1 = document.getElementById('label1');
+  const label2 = document.getElementById('label2');
+  const ctl2   = document.getElementById('ctl2');
+  const cbMS   = document.getElementById('meanstd');
+  const wrap   = document.getElementById('wrap');
+  const svg    = document.getElementById('plot');
+
+  NAMES.forEach(n => famSel.add(new Option(n, n)));
+
+  // ----------------------------------------------------------------- drawing
+  let lastW = 0;
+
+  function render() {
+    const { dist, p1, p2, showMS } = state;
+    const info = INFO[dist];
+    const m = model(dist, p1, p2);
+
+    const W = Math.max(300, Math.floor(wrap.clientWidth));
+    lastW = W;
+    const u = clamp(W / 1000, 0.55, 1.1);               // global size factor
+    const fs = Math.max(12, Math.round(20 * u));        // tick label font size
+    const H = Math.round(clamp(W * 0.4, 240, 420));
+
+    const x0 = Math.round(fs * 2.6), x1 = W - Math.round(fs * 1.2);
+    const y0 = 14,                   y1 = H - Math.round(fs * 2.4);
+    const [xa, xb] = m.xlim;
+    const [ya, yb] = info.ylim;
+    const sx = x => x0 + (x - xa) / (xb - xa) * (x1 - x0);
+    const sy = y => y1 - (y - ya) / (yb - ya) * (y1 - y0);
+    const n1 = v => v.toFixed(1);
+
+    svg.setAttribute('width', W);
+    svg.setAttribute('height', H);
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+    let s = `<defs><clipPath id="clip"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath></defs>`;
+
+    // horizontal grid line at y = 0 (the only y tick, as in the original)
+    s += `<line x1="${x0}" x2="${x1}" y1="${n1(sy(0))}" y2="${n1(sy(0))}" stroke="var(--grid)" stroke-width="${n1(4 * u)}"/>`;
+
+    // left spine + the single y tick "0"
+    s += `<line x1="${x0}" x2="${x0}" y1="${y0}" y2="${y1}" stroke="var(--axis)" stroke-width="1.2"/>`;
+    s += `<line x1="${x0 - 6}" x2="${x0}" y1="${n1(sy(0))}" y2="${n1(sy(0))}" stroke="var(--axis)" stroke-width="1.2"/>`;
+    s += `<text x="${x0 - 10}" y="${n1(sy(0))}" text-anchor="end" dominant-baseline="central" font-size="${fs}">0</text>`;
+
+    // x ticks (bottom spine is hidden, ticks and labels remain)
+    let labelStep = 1;
+    if (m.thin) {                                        // Binomial: avoid crowded labels for large n
+      const pxPerUnit = (x1 - x0) / (m.xs.length + 1);
+      labelStep = Math.max(1, Math.ceil(fs * 2.2 / pxPerUnit));
+    }
+    m.ticks.forEach((t, i) => {
+      const px = n1(sx(t));
+      s += `<line x1="${px}" x2="${px}" y1="${y1}" y2="${y1 + 6}" stroke="var(--axis)" stroke-width="1.2"/>`;
+      if (i % labelStep === 0) {
+        s += `<text x="${px}" y="${y1 + 10 + fs}" text-anchor="middle" font-size="${fs}">${fmtTick(t)}</text>`;
+      }
+    });
+
+    // data (clipped to the axes box, like matplotlib)
+    s += `<g clip-path="url(#clip)">`;
+
+    if (m.kind === 'line') {
+      const pts = m.xs.map((x, i) => `${n1(sx(x))},${n1(sy(m.ys[i]))}`).join(' ');
+      s += `<polyline points="${pts}" fill="none" stroke="var(--curve)" stroke-width="${n1(5 * u)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    } else {
+      const yb0 = n1(sy(0));
+      s += `<line x1="${n1(sx(m.xs[0]))}" x2="${n1(sx(m.xs[m.xs.length - 1]))}" y1="${yb0}" y2="${yb0}" stroke="var(--base)" stroke-width="${n1(1.5 * u)}"/>`;
+      m.xs.forEach((x, i) => {
+        s += `<line x1="${n1(sx(x))}" x2="${n1(sx(x))}" y1="${yb0}" y2="${n1(sy(m.ys[i]))}" stroke="var(--curve)" stroke-width="${n1(3.5 * u)}"/>`;
+      });
+      m.xs.forEach((x, i) => {
+        s += `<circle cx="${n1(sx(x))}" cy="${n1(sy(m.ys[i]))}" r="${n1(8 * u)}" fill="var(--dot)" stroke="var(--curve)" stroke-width="${n1(2 * u)}"/>`;
+      });
+    }
+
+    if (showMS) {
+      const ym = sy(-0.04);
+      const mx = sx(m.mean);
+      const t = 11 * u;                                   // triangle / plus half-size
+      s += `<polygon points="${n1(mx)},${n1(ym - t)} ${n1(mx - t)},${n1(ym + t)} ${n1(mx + t)},${n1(ym + t)}" fill="var(--mean)"/>`;
+      const xl = sx(m.mean - m.std), xr = sx(m.mean + m.std);
+      s += `<line x1="${n1(xl)}" x2="${n1(xr)}" y1="${n1(ym)}" y2="${n1(ym)}" stroke="var(--mean)" stroke-width="${n1(3 * u)}"/>`;
+      [xl, xr].forEach(px => {
+        s += `<path d="M${n1(px - t)},${n1(ym)}H${n1(px + t)}M${n1(px)},${n1(ym - t)}V${n1(ym + t)}" stroke="var(--mean)" stroke-width="${n1(3 * u)}" fill="none"/>`;
+      });
+    }
+
+    s += `</g>`;
+    svg.innerHTML = s;
+
+    const [a, b] = labelStrings(dist, p1, p2);
+    svg.setAttribute('aria-label', `${dist} distribution, ${a}${info.numparam >= 2 ? ', ' + b : ''}`);
+  }
+
+  // ------------------------------------------------------------ interactions
+  function setLabels(dist, p1, p2) {
+    const [str1, str2] = labelStrings(dist, p1, p2);
+    label1.textContent = str1;
+    label2.textContent = str2;
+  }
+
+  // Selecting a family resets to its nominal parameters (like initialize_fig).
+  function initDist(dist) {
+    const info = INFO[dist];
+    const p1 = info.p1.nom;
+    const p2 = info.numparam >= 2 ? info.p2.nom : 0;
+    state.dist = dist;
+    state.p1 = p1;
+    state.p2 = p2;
+
+    const [n1, n2] = scaleParams(info, p1, p2);
+    scale1.value = n1;
+    scale2.value = n2;
+    scale2.disabled = info.numparam < 2;
+    ctl2.classList.toggle('disabled', info.numparam < 2);
+    setLabels(dist, p1, p2);                              // labels show the exact nominal values
+    render();
+  }
+
+  // Moving a slider recomputes parameters from the 0-100 slider positions (like set_params).
+  function onSlide() {
+    const dist = state.dist;
+    const info = INFO[dist];
+    const n1 = +scale1.value;
+    const n2 = info.numparam === 2 ? +scale2.value : 0;
+    const [p1, p2] = descaleParams(dist, info, n1, n2);
+    state.p1 = p1;
+    state.p2 = p2;
+    setLabels(dist, p1, p2);
+    render();
+  }
+
+  famSel.addEventListener('change', () => initDist(famSel.value));
+  scale1.addEventListener('input', onSlide);
+  scale2.addEventListener('input', onSlide);
+  cbMS.addEventListener('change', () => { state.showMS = cbMS.checked; render(); });
+
+  // Redraw when the container width changes so text and markers stay legible.
+  new ResizeObserver(() => {
+    if (Math.floor(wrap.clientWidth) !== lastW) render();
+  }).observe(wrap);
+
+  cbMS.checked = state.showMS;
+  initDist('Bernoulli');
+})();
+</script>
+</body>
+</html>
