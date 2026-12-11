@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HTML Web Viewer</title>
+  <!-- Load Microsoft Office JS API so PowerPoint saves the URL inside the .pptx file -->
+  <script src="https://microsoft.com" type="text/javascript"></script>
   <style>
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #ffffff; }
@@ -57,41 +59,67 @@
 </head>
 <body>
   <div id="toolbar">
-    <input type="text" id="urlInput" placeholder="Paste https:// link (e.g., https://github.io)" />
-    <button onclick="loadPage()">Load</button>
-    <button class="secondary" onclick="toggleClean(true)" title="Hide bar for presentation">Hide Bar</button>
+    <input type="text" id="urlInput" placeholder="Paste https:// link to your demo..." />
+    <button onclick="loadAndSave()">Load</button>
+    <button class="secondary" onclick="toggleClean(true)">Hide Bar</button>
   </div>
 
   <button id="unhideBtn" class="secondary" onclick="toggleClean(false)">URL</button>
-  <iframe id="frame" src="https://ylnhher.github.io/e178-demos/viewer.html"></iframe>
+  <iframe id="frame"></iframe>
 
   <script>
+    const DEFAULT_DEMO = "https://ylnhher.github.io/e178-demos/02-probability/exponential-pdf/index.html";
     const input = document.getElementById("urlInput");
     const frame = document.getElementById("frame");
+    let officeReady = false;
 
-    // Support passing ?url=... directly in query string
-    const params = new URLSearchParams(window.location.search);
-    const initialUrl = params.get("url") || "https://ylnhher.github.io/e178-demos/viewer.html";
-    input.value = initialUrl;
-    frame.src = initialUrl;
-
-    function loadPage() {
-      let url = input.value.trim();
-      if (!url) return;
+    function applyUrl(url) {
+      if (!url) url = DEFAULT_DEMO;
       if (!url.startsWith("http://") && !url.startsWith("https://")) {
         url = "https://" + url;
-        input.value = url;
       }
+      // Prevent infinite nested-bar loop if viewer.html is pasted by mistake
+      if (url.includes("viewer.html")) {
+        url = DEFAULT_DEMO;
+      }
+      input.value = url;
       frame.src = url;
+      return url;
+    }
+
+    function saveSetting(key, value) {
+      if (officeReady && Office.context && Office.context.document) {
+        Office.context.document.settings.set(key, value);
+        Office.context.document.settings.saveAsync();
+      }
+    }
+
+    function loadAndSave() {
+      const cleanUrl = applyUrl(input.value.trim());
+      saveSetting("savedDemoUrl", cleanUrl);
     }
 
     function toggleClean(hide) {
       document.body.classList.toggle("clean-mode", hide);
+      saveSetting("hideToolbar", hide);
     }
 
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") loadPage();
+      if (e.key === "Enter") loadAndSave();
     });
+
+    // Initialize when running inside PowerPoint
+    if (window.Office) {
+      Office.onReady(() => {
+        officeReady = true;
+        const savedUrl = Office.context.document.settings.get("savedDemoUrl");
+        const hideBar = Office.context.document.settings.get("hideToolbar");
+        applyUrl(savedUrl || DEFAULT_DEMO);
+        if (hideBar) document.body.classList.add("clean-mode");
+      });
+    } else {
+      applyUrl(DEFAULT_DEMO);
+    }
   </script>
 </body>
 </html>
