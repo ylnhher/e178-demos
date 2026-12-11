@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HTML Web Viewer</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #ffffff; }
+    #toolbar {
+      display: flex;
+      gap: 8px;
+      padding: 8px 10px;
+      background: #f1f5f9;
+      border-bottom: 1px solid #cbd5e1;
+      align-items: center;
+    }
+    #urlInput {
+      flex: 1;
+      padding: 6px 10px;
+      border: 1px solid #94a3b8;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    button {
+      padding: 6px 12px;
+      border: none;
+      border-radius: 6px;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: #64748b; }
+    iframe {
+      width: 100%;
+      height: calc(100% - 45px);
+      border: none;
+      display: block;
+    }
+    body.clean-mode #toolbar { display: none; }
+    body.clean-mode iframe { height: 100%; }
+    #unhideBtn {
+      display: none;
+      position: fixed;
+      top: 6px;
+      right: 6px;
+      z-index: 99;
+      opacity: 0.25;
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+    #unhideBtn:hover { opacity: 1; }
+    body.clean-mode #unhideBtn { display: block; }
+  </style>
+</head>
+<body>
+  <div id="toolbar">
+    <input type="text" id="urlInput" placeholder="Paste https:// link (e.g., https://github.io)" />
+    <button onclick="loadPage()">Load</button>
+    <button class="secondary" onclick="toggleClean(true)" title="Hide bar for presentation">Hide Bar</button>
+  </div>
+
+  <button id="unhideBtn" class="secondary" onclick="toggleClean(false)">URL</button>
+  <iframe id="frame" src="https://github.io"></iframe>
+
+  <script>
+    const input = document.getElementById("urlInput");
+    const frame = document.getElementById("frame");
+
+    // Support passing ?url=... directly in query string
+    const params = new URLSearchParams(window.location.search);
+    const initialUrl = params.get("url") || "https://github.io";
+    input.value = initialUrl;
+    frame.src = initialUrl;
+
+    function loadPage() {
+      let url = input.value.trim();
+      if (!url) return;
+      if (!url.startsWith("http://") && !url.startsWith("https://")) {
+        url = "https://" + url;
+        input.value = url;
+      }
+      frame.src = url;
+    }
+
+    function toggleClean(hide) {
+      document.body.classList.toggle("clean-mode", hide);
+    }
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") loadPage();
+    });
+  </script>
+</body>
+</html>
