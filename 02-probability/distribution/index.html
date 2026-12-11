@@ -42,65 +42,111 @@
     color: var(--ink);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
-  .app {
-    max-width: 1100px;
-    margin: 0 auto;
-    padding: 24px 16px 40px;
+  html, body { height: 100%; overflow: hidden; }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding: 36px 56px 48px;
+    background: var(--bg);
   }
   h1 {
-    font-size: 1.35rem;
+    font-size: 46px;
     font-weight: 600;
-    margin: 0 0 16px;
+    margin: 0;
+    line-height: 1.15;
   }
   .card {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 20px;
   }
 
   .controls {
+    flex: none;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 18px 24px;
+    grid-template-columns: 1fr 1.5fr 1.5fr auto;
+    gap: 24px 56px;
     align-items: end;
-    padding: 16px 20px;
-    margin-bottom: 16px;
+    padding: 28px 40px;
   }
-  .ctl { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .ctl { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .ctl label {
-    font-size: 0.95rem;
+    font-size: 30px;
     font-variant-numeric: tabular-nums;
     min-height: 1.3em;
   }
-  .ctl .name { color: var(--muted); font-size: 0.8rem; letter-spacing: 0.02em; text-transform: uppercase; }
+  .ctl .name { color: var(--muted); font-size: 22px; letter-spacing: 0.03em; text-transform: uppercase; }
   .ctl.disabled { opacity: 0.4; }
   select {
     font: inherit;
-    padding: 7px 10px;
-    border-radius: 8px;
+    font-size: 30px;
+    padding: 10px 16px;
+    border-radius: 12px;
     border: 1px solid var(--border);
     background: var(--card);
     color: var(--ink);
   }
-  input[type="range"] { width: 100%; accent-color: var(--curve); margin: 0; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 40px;
+    margin: 0;
+    background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 10px; border-radius: 5px; background: var(--border);
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    width: 34px; height: 34px; margin-top: -12px;
+    border-radius: 50%;
+    background: var(--curve);
+    border: 4px solid var(--card);
+    box-shadow: 0 0 0 1.5px var(--curve);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 10px; border-radius: 5px; background: var(--border);
+  }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    background: var(--curve);
+    border: 4px solid var(--card);
+    box-shadow: 0 0 0 1.5px var(--curve);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--curve); outline-offset: 6px; border-radius: 6px; }
+
   .chk {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 0.95rem;
-    padding-bottom: 4px;
+    gap: 14px;
+    font-size: 30px;
+    padding-bottom: 6px;
     cursor: pointer;
     user-select: none;
+    white-space: nowrap;
   }
-  .chk input { accent-color: var(--mean); width: 16px; height: 16px; margin: 0; }
+  .chk input { accent-color: var(--mean); width: 30px; height: 30px; margin: 0; }
 
-  .plot { overflow: hidden; }
+  .plot { flex: 1 1 0; min-height: 0; overflow: hidden; }
   svg { display: block; }
   svg text { fill: var(--ink); font-family: inherit; }
 </style>
 </head>
 <body>
-<main class="app">
+<main class="stage" id="stage">
   <h1>Parametric families of pdfs</h1>
 
   <section class="card controls">
@@ -292,21 +338,22 @@
   NAMES.forEach(n => famSel.add(new Option(n, n)));
 
   // ----------------------------------------------------------------- drawing
-  let lastW = 0;
+  let lastW = 0, lastH = 0;
 
   function render() {
     const { dist, p1, p2, showMS } = state;
     const info = INFO[dist];
     const m = model(dist, p1, p2);
 
+    // The plot card is sized by the slide layout; the SVG fills it exactly.
     const W = Math.max(300, Math.floor(wrap.clientWidth));
-    lastW = W;
-    const u = clamp(W / 1000, 0.55, 1.1);               // global size factor
+    const H = Math.max(200, Math.floor(wrap.clientHeight));
+    lastW = W; lastH = H;
+    const u = clamp(W / 1000, 0.55, 1.6);               // global size factor
     const fs = Math.max(12, Math.round(20 * u));        // tick label font size
-    const H = Math.round(clamp(W * 0.4, 240, 420));
 
-    const x0 = Math.round(fs * 2.6), x1 = W - Math.round(fs * 1.2);
-    const y0 = 14,                   y1 = H - Math.round(fs * 2.4);
+    const x0 = Math.round(fs * 2.6), x1 = W - Math.round(fs * 1.4);
+    const y0 = Math.round(20 * u),   y1 = H - Math.round(fs * 2.5);
     const [xa, xb] = m.xlim;
     const [ya, yb] = info.ylim;
     const sx = x => x0 + (x - xa) / (xb - xa) * (x1 - x0);
@@ -420,9 +467,28 @@
   scale2.addEventListener('input', onSlide);
   cbMS.addEventListener('change', () => { state.showMS = cbMS.checked; render(); });
 
-  // Redraw when the container width changes so text and markers stay legible.
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const params = new URLSearchParams(location.search);
+  const stage = document.getElementById('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
   new ResizeObserver(() => {
-    if (Math.floor(wrap.clientWidth) !== lastW) render();
+    if (Math.floor(wrap.clientWidth) !== lastW || Math.floor(wrap.clientHeight) !== lastH) render();
   }).observe(wrap);
 
   cbMS.checked = state.showMS;
