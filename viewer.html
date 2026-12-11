@@ -4,10 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HTML Web Viewer</title>
-  <script>
-    const officeCdn = "https://" + ["appsforoffice", "microsoft", "com"].join(".") + "/lib/1/hosted/office.js";
-    document.write('<script src="' + officeCdn + '"><\/script>');
-  </script>
   <style>
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #ffffff; }
@@ -29,7 +25,6 @@
     #status {
       font-size: 12px;
       font-weight: 600;
-      color: #16a34a;
       white-space: nowrap;
     }
     button {
@@ -84,10 +79,10 @@
     const statusEl = document.getElementById("status");
     let officeReady = false;
 
-    function showStatus(msg, isError = false) {
-      statusEl.style.color = isError ? "#dc2626" : "#16a34a";
+    function showStatus(msg, color = "#16a34a") {
+      statusEl.style.color = color;
       statusEl.textContent = msg;
-      setTimeout(() => { statusEl.textContent = ""; }, 2500);
+      setTimeout(() => { statusEl.textContent = ""; }, 3000);
     }
 
     function applyUrl(url) {
@@ -103,44 +98,74 @@
       return url;
     }
 
-    function saveSetting(key, value) {
+    function persist(key, value) {
+      try { localStorage.setItem("htmlWebViewer_" + key, JSON.stringify(value)); } catch (e) {}
+
       if (officeReady && window.Office && Office.context && Office.context.document) {
         Office.context.document.settings.set(key, value);
         Office.context.document.settings.saveAsync((result) => {
           if (result.status === Office.AsyncResultStatus.Succeeded) {
-            showStatus("Saved ✓");
+            showStatus("Saved ✓", "#16a34a");
           } else {
-            showStatus("Save failed", true);
+            showStatus("Saved locally", "#d97706");
           }
         });
+      } else {
+        showStatus("Saved locally", "#d97706");
+      }
+    }
+
+    function readSaved(key) {
+      if (officeReady && window.Office && Office.context && Office.context.document) {
+        const val = Office.context.document.settings.get(key);
+        if (val !== null && val !== undefined) return val;
+      }
+      try {
+        const raw = localStorage.getItem("htmlWebViewer_" + key);
+        return raw !== null ? JSON.parse(raw) : null;
+      } catch (e) {
+        return null;
       }
     }
 
     function loadAndSave() {
       const cleanUrl = applyUrl(input.value.trim());
-      saveSetting("savedDemoUrl", cleanUrl);
+      persist("savedDemoUrl", cleanUrl);
     }
 
     function toggleClean(hide) {
       document.body.classList.toggle("clean-mode", hide);
-      saveSetting("hideToolbar", hide);
+      persist("hideToolbar", hide);
     }
 
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") loadAndSave();
     });
 
-    if (window.Office) {
-      Office.onReady(() => {
-        officeReady = true;
-        const savedUrl = Office.context.document.settings.get("savedDemoUrl");
-        const hideBar = Office.context.document.settings.get("hideToolbar");
-        applyUrl(savedUrl || DEFAULT_DEMO);
-        if (hideBar) document.body.classList.add("clean-mode");
-      });
-    } else {
-      applyUrl(DEFAULT_DEMO);
+    function loadInitialState() {
+      const savedUrl = readSaved("savedDemoUrl");
+      const hideBar = readSaved("hideToolbar");
+      applyUrl(savedUrl || DEFAULT_DEMO);
+      if (hideBar) document.body.classList.add("clean-mode");
     }
+
+    // Dynamically load Office.js and wait for it to finish before initializing
+    const officeScript = document.createElement("script");
+    officeScript.src = "https://" + ["appsforoffice", "microsoft", "com"].join(".") + "/lib/1/hosted/office.js";
+    officeScript.onload = () => {
+      if (window.Office) {
+        Office.onReady(() => {
+          officeReady = true;
+          Office.context.document.settings.refreshAsync(() => {
+            loadInitialState();
+          });
+        });
+      } else {
+        loadInitialState();
+      }
+    };
+    officeScript.onerror = loadInitialState;
+    document.head.appendChild(officeScript);
   </script>
 </body>
 </html>
