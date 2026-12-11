@@ -5,9 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HTML Web Viewer</title>
   <script>
-    const officeScript = document.createElement("script");
-    officeScript.src = "https://" + "https://microsoft.com";
-    document.head.appendChild(officeScript);
+    const officeCdn = "https://" + ["appsforoffice", "microsoft", "com"].join(".") + "/lib/1/hosted/office.js";
+    document.write('<script src="' + officeCdn + '"><\/script>');
   </script>
   <style>
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -26,6 +25,12 @@
       border: 1px solid #94a3b8;
       border-radius: 6px;
       font-size: 13px;
+    }
+    #status {
+      font-size: 12px;
+      font-weight: 600;
+      color: #16a34a;
+      white-space: nowrap;
     }
     button {
       padding: 6px 12px;
@@ -63,6 +68,7 @@
 <body>
   <div id="toolbar">
     <input type="text" id="urlInput" placeholder="Paste link to your demo..." />
+    <span id="status"></span>
     <button onclick="loadAndSave()">Load</button>
     <button class="secondary" onclick="toggleClean(true)">Hide Bar</button>
   </div>
@@ -71,11 +77,18 @@
   <iframe id="frame"></iframe>
 
   <script>
-    const BASE_HOST = "https://" + "ylnhher.github.io/e178-demos/";
+    const BASE_HOST = "https://" + ["ylnhher", "github", "io"].join(".") + "/e178-demos/";
     const DEFAULT_DEMO = BASE_HOST + "02-probability/exponential-pdf/";
     const input = document.getElementById("urlInput");
     const frame = document.getElementById("frame");
+    const statusEl = document.getElementById("status");
     let officeReady = false;
+
+    function showStatus(msg, isError = false) {
+      statusEl.style.color = isError ? "#dc2626" : "#16a34a";
+      statusEl.textContent = msg;
+      setTimeout(() => { statusEl.textContent = ""; }, 2500);
+    }
 
     function applyUrl(url) {
       if (!url) url = DEFAULT_DEMO;
@@ -93,7 +106,13 @@
     function saveSetting(key, value) {
       if (officeReady && window.Office && Office.context && Office.context.document) {
         Office.context.document.settings.set(key, value);
-        Office.context.document.settings.saveAsync();
+        Office.context.document.settings.saveAsync((result) => {
+          if (result.status === Office.AsyncResultStatus.Succeeded) {
+            showStatus("Saved ✓");
+          } else {
+            showStatus("Save failed", true);
+          }
+        });
       }
     }
 
@@ -111,22 +130,17 @@
       if (e.key === "Enter") loadAndSave();
     });
 
-    function initApp() {
-      if (window.Office) {
-        Office.onReady(() => {
-          officeReady = true;
-          const savedUrl = Office.context.document.settings.get("savedDemoUrl");
-          const hideBar = Office.context.document.settings.get("hideToolbar");
-          applyUrl(savedUrl || DEFAULT_DEMO);
-          if (hideBar) document.body.classList.add("clean-mode");
-        });
-      } else {
-        applyUrl(DEFAULT_DEMO);
-      }
+    if (window.Office) {
+      Office.onReady(() => {
+        officeReady = true;
+        const savedUrl = Office.context.document.settings.get("savedDemoUrl");
+        const hideBar = Office.context.document.settings.get("hideToolbar");
+        applyUrl(savedUrl || DEFAULT_DEMO);
+        if (hideBar) document.body.classList.add("clean-mode");
+      });
+    } else {
+      applyUrl(DEFAULT_DEMO);
     }
-
-    officeScript.onload = initApp;
-    officeScript.onerror = () => applyUrl(DEFAULT_DEMO);
   </script>
 </body>
 </html>
