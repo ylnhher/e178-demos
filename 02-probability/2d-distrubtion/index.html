@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2D Gaussian distribution</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --axis: #2b2f36;
+    --curve: #1f77b4;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 30px 56px 44px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .body { flex: 1; min-height: 0; display: flex; gap: 28px; }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+
+  /* ---------- sidebar ---------- */
+  .side { flex: none; width: 520px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; min-height: 0; }
+  .persp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .btn {
+    font: inherit; font-size: 23px;
+    padding: 14px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .persp .btn { font-size: 21px; padding: 14px 8px; }
+  .btn:hover { background: #f1f5f9; }
+  .btn:active { background: #e3ebf4; }
+  .btn:focus-visible { outline: 3px solid var(--curve); outline-offset: 2px; }
+
+  .grp { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .grp h2 { margin: 0; font-size: 22px; font-weight: 600; color: var(--muted); }
+  .sl { display: flex; flex-direction: column; gap: 2px; }
+  .sl label { font-size: 24px; font-variant-numeric: tabular-nums; }
+  .checks { display: flex; gap: 28px; flex-wrap: wrap; }
+  .chk { display: flex; align-items: center; gap: 10px; font-size: 24px; cursor: pointer; user-select: none; white-space: nowrap; }
+  .chk input { width: 24px; height: 24px; margin: 0; accent-color: var(--curve); }
+  .row { display: flex; align-items: center; gap: 22px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .two .chk { font-size: 21px; gap: 8px; }
+  .two .grp { padding: 16px 14px 18px; }
+  .two .grp h2 { font-size: 21px; }
+  .two .sl label { font-size: 22px; }
+
+  /* slider */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 32px; margin: 0; background: transparent;
+    --thumb: var(--curve);
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 28px; height: 28px; margin-top: -10px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 28px; height: 28px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 4px; border-radius: 6px; }
+
+  /* ---------- plots ---------- */
+  .viz { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: 1.3fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 20px; }
+  .p2d { display: grid; grid-template-rows: 1fr 1fr; gap: 20px; min-height: 0; min-width: 0; }
+  .plot { position: relative; overflow: hidden; min-height: 0; min-width: 0; }
+  .plot canvas, .plot svg { position: absolute; left: 0; top: 0; display: block; }
+  canvas { cursor: grab; touch-action: none; }
+  canvas.drag { cursor: grabbing; }
+  svg text { fill: var(--ink); font-family: inherit; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>2D Gaussian distribution</h1>
+
+  <div class="body">
+    <aside class="side">
+      <div class="persp">
+        <button class="btn" id="bX">X perspective</button>
+        <button class="btn" id="bY">Y perspective</button>
+        <button class="btn" id="bBird">Bird's eye perspective</button>
+        <button class="btn" id="bReset">Reset</button>
+      </div>
+
+      <section class="card grp">
+        <h2>2D Gaussian</h2>
+        <div class="sl"><label for="sStdX" id="lStdX"></label><input type="range" id="sStdX" min="10" max="400" step="1" value="100"></div>
+        <div class="sl"><label for="sStdY" id="lStdY"></label><input type="range" id="sStdY" min="10" max="400" step="1" value="100"></div>
+        <div class="sl"><label for="sRho" id="lRho"></label><input type="range" id="sRho" min="-10" max="10" step="1" value="0"></div>
+        <div class="checks">
+          <label class="chk"><input type="checkbox" id="cbMesh" checked> Show mesh</label>
+          <label class="chk"><input type="checkbox" id="cbContour"> Show contour</label>
+        </div>
+      </section>
+
+      <section class="card grp">
+        <h2>Data</h2>
+        <div class="row">
+          <button class="btn" id="bSample">Sample N=100</button>
+          <label class="chk"><input type="checkbox" id="cbData" style="accent-color:#ff0000"> Show data</label>
+        </div>
+      </section>
+
+      <div class="two">
+        <section class="card grp">
+          <h2>Distributions over Y</h2>
+          <label class="chk"><input type="checkbox" id="cbY" style="accent-color:#dc143c"> Show p(y)</label>
+          <label class="chk"><input type="checkbox" id="cbYgX" style="accent-color:#ff00ff"> Show p(y|X=x)</label>
+          <div class="sl"><label for="sX" id="lX"></label><input type="range" id="sX" min="0" max="100" step="1" value="50" style="--thumb:#ff00ff"></div>
+        </section>
+        <section class="card grp">
+          <h2>Distributions over X</h2>
+          <label class="chk"><input type="checkbox" id="cbX" style="accent-color:#9932cc"> Show p(x)</label>
+          <label class="chk"><input type="checkbox" id="cbXgY" style="accent-color:#1e90ff"> Show p(x|Y=y)</label>
+          <div class="sl"><label for="sY" id="lY"></label><input type="range" id="sY" min="0" max="100" step="1" value="50" style="--thumb:#1e90ff"></div>
+        </section>
+      </div>
+    </aside>
+
+    <section class="viz">
+      <div class="card plot" id="wrap3d"><canvas id="c3d" role="img" aria-label="3D surface of the 2D Gaussian density; drag to rotate"></canvas></div>
+      <div class="p2d">
+        <div class="card plot" id="wrapY"><svg id="svgY" role="img" aria-label="Distributions over Y"></svg></div>
+        <div class="card plot" id="wrapX"><svg id="svgX" role="img" aria-label="Distributions over X"></svg></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  // ------------------------------------------------------------- constants
+  const N = 101;                    // grid is 0..100 in both x and y
+  const MU = 50;                    // mean of both coordinates
+  const ZLIM = 0.002;               // z-axis limit of the 3D box (z ticks are hidden, as in the original)
+  const AZIM0 = 20, ELEV0 = 30, ROLL0 = 0;
+  const COL = { py: '#dc143c', pyx: '#ff00ff', px: '#9932cc', pxy: '#1e90ff', samp: '#ff0000' };
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const INK = '#1d2025', AXIS = '#2b2f36';
+
+  // ----------------------------------------------------------------- state
+  const state = {
+    stdX: 10.0, stdY: 10.0, rho: 0.0,
+    showMesh: true, showContour: false, showData: false,
+    showY: false, showYgivenX: false, showX: false, showXgivenY: false,
+    xcond: 50, ycond: 50,
+    azim: AZIM0, elev: ELEV0, roll: ROLL0,
+    z1: [], z2: [],
+  };
+
+  // density on the grid, row = y index, col = x index (like numpy Zmesh)
+  const Z = new Float64Array(N * N);
+  let zmax = 0, zmin = 0;
+  let pYarr = [], pXarr = [];
+
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function newSamples() {
+    state.z1 = Array.from({ length: 100 }, randn);
+    state.z2 = Array.from({ length: 100 }, randn);
+  }
+  // rho = +-1 makes the covariance singular (the Python version raises an error there);
+  // clamp slightly inside so the page keeps working.
+  const rhoEff = () => clamp(state.rho, -0.999, 0.999);
+
+  function samplePoints() {
+    const r = rhoEff(), s = Math.sqrt(1 - r * r);
+    return state.z1.map((a, i) => [
+      MU + state.stdX * a,
+      MU + state.stdY * (r * a + s * state.z2[i]),
+    ]);
+  }
+
+  function normPdf(x, s) {
+    const t = (x - MU) / s;
+    return Math.exp(-0.5 * t * t) / (s * Math.sqrt(2 * Math.PI));
+  }
+
+  function computeZ() {
+    const sx = state.stdX, sy = state.stdY, r = rhoEff();
+    const c = r * sx * sy;
+    const det = sx * sx * sy * sy - c * c;
+    const ia = sy * sy / det, ib = -c / det, id = sx * sx / det;
+    const nrm = 1 / (2 * Math.PI * Math.sqrt(det));
+    zmax = 0; zmin = Infinity;
+    for (let iy = 0; iy < N; iy++) {
+      const dy = iy - MU;
+      for (let ix = 0; ix < N; ix++) {
+        const dx = ix - MU;
+        const f = ia * dx * dx + 2 * ib * dx * dy + id * dy * dy;
+        const z = Math.exp(-f / 2) * nrm;
+        Z[iy * N + ix] = z;
+        if (z > zmax) zmax = z;
+        if (z < zmin) zmin = z;
+      }
+    }
+    pYarr = Array.from({ length: N }, (_, i) => normPdf(i, state.stdY));
+    pXarr = Array.from({ length: N }, (_, i) => normPdf(i, state.stdX));
+  }
+
+  // p(y|X=x): column xi normalised to sum 1 (same as Zmesh[:,xind]/sum(...))
+  function condY(xi) {
+    let sum = 0;
+    for (let iy = 0; iy < N; iy++) sum += Z[iy * N + xi];
+    return Array.from({ length: N }, (_, iy) => sum > 0 ? Z[iy * N + xi] / sum : NaN);
+  }
+  function condX(yi) {
+    let sum = 0;
+    for (let ix = 0; ix < N; ix++) sum += Z[yi * N + ix];
+    return Array.from({ length: N }, (_, ix) => sum > 0 ? Z[yi * N + ix] / sum : NaN);
+  }
+
+  // --------------------------------------------------------- contour lines
+  const VIRIDIS = ['#440154', '#472d7b', '#3b528b', '#2c728e', '#21918c', '#28ae80', '#5ec962', '#addc30', '#fde725']
+    .map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  function viridis(t) {
+    t = clamp(t, 0, 1) * (VIRIDIS.length - 1);
+    const i = Math.min(VIRIDIS.length - 2, Math.floor(t)), f = t - i;
+    const c = VIRIDIS[i].map((v, k) => Math.round(v + (VIRIDIS[i + 1][k] - v) * f));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+
+  function contourLevels() {
+    const raw = (zmax - zmin) / 8;
+    if (!(raw > 0)) return [];
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    let step = 10 * mag;
+    for (const s of [1, 2, 2.5, 5, 10]) { if (s * mag >= raw * (1 - 1e-12)) { step = s * mag; break; } }
+    const out = [];
+    for (let k = Math.max(1, Math.ceil(zmin / step)); k * step <= zmax; k++) {
+      if (k * step > zmin) out.push(k * step);
+    }
+    return out;
+  }
+
+  // marching squares; returns segments [x1,y1,x2,y2] in grid coordinates
+  function contourSegments(L) {
+    const segs = [];
+    for (let iy = 0; iy < N - 1; iy++) {
+      for (let ix = 0; ix < N - 1; ix++) {
+        const a = Z[iy * N + ix], b = Z[iy * N + ix + 1];
+        const c = Z[(iy + 1) * N + ix + 1], d = Z[(iy + 1) * N + ix];
+        const idx = (a > L ? 1 : 0) | (b > L ? 2 : 0) | (c > L ? 4 : 0) | (d > L ? 8 : 0);
+        if (idx === 0 || idx === 15) continue;
+        const e0 = () => [ix + (L - a) / (b - a), iy];
+        const e1 = () => [ix + 1, iy + (L - b) / (c - b)];
+        const e2 = () => [ix + (L - d) / (c - d), iy + 1];
+        const e3 = () => [ix, iy + (L - a) / (d - a)];
+        const add = (p, q) => segs.push([p[0], p[1], q[0], q[1]]);
+        switch (idx) {
+          case 1: case 14: add(e3(), e0()); break;
+          case 2: case 13: add(e0(), e1()); break;
+          case 3: case 12: add(e3(), e1()); break;
+          case 4: case 11: add(e1(), e2()); break;
+          case 6: case 9:  add(e0(), e2()); break;
+          case 7: case 8:  add(e2(), e3()); break;
+          case 5: {
+            const center = (a + b + c + d) / 4 > L;
+            if (center) { add(e0(), e1()); add(e2(), e3()); } else { add(e3(), e0()); add(e1(), e2()); }
+            break;
+          }
+          case 10: {
+            const center = (a + b + c + d) / 4 > L;
+            if (center) { add(e3(), e0()); add(e1(), e2()); } else { add(e0(), e1()); add(e2(), e3()); }
+            break;
+          }
+        }
+      }
+    }
+    return segs;
+  }
+
+  // ------------------------------------------------------------------- 3D
+  const wrap3 = $('wrap3d');
+  const cv = $('c3d');
+  const ctx = cv.getContext('2d');
+  let rs = 1;                                   // backing-store scale (devicePixelRatio * stage scale)
+  let stageK = 1;
+
+  function sizeCanvas() {
+    const W = wrap3.clientWidth, H = wrap3.clientHeight;
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    cv.width = Math.round(W * rs);
+    cv.height = Math.round(H * rs);
+  }
+
+  function draw3D() {
+    const W = wrap3.clientWidth, H = wrap3.clientHeight;
+    ctx.setTransform(rs, 0, 0, rs, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineJoin = 'round';
+
+    const S = Math.min(W, H), g = S / 700;
+    const sc = S * 0.62, cx = W / 2, cy = H / 2 + S * 0.02;
+    const fs = Math.max(12, 22 * g);
+
+    // ---- camera (matplotlib view_init(elev, azim, roll) semantics, box aspect 4:4:3)
+    const az = state.azim * Math.PI / 180, el = state.elev * Math.PI / 180, ro = state.roll * Math.PI / 180;
+    const w = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
+    const flip = Math.abs(el) > Math.PI / 2 ? -1 : 1;
+    let u = [-flip * w[1], flip * w[0], 0];
+    const un = Math.hypot(u[0], u[1]);
+    u = un < 1e-9 ? [-flip * Math.sin(az), flip * Math.cos(az), 0] : [u[0] / un, u[1] / un, 0];
+    let v = [w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]];
+    if (ro !== 0) {
+      const th = -ro, c = Math.cos(th), s = Math.sin(th);
+      const u2 = u.map((val, k) => val * c + v[k] * s);
+      const v2 = v.map((val, k) => val * c - u[k] * s);
+      u = u2; v = v2;
+    }
+    const D = 8.4;                                        // eye distance (weak perspective, like matplotlib)
+    // normalised box coordinates (0..1 each) -> screen [x, y, depth]
+    const P = (nx, ny, nz) => {
+      const px = nx - 0.5, py = ny - 0.5, pz = (nz - 0.5) * 0.75;
+      const a = px * u[0] + py * u[1] + pz * u[2];
+      const b = px * v[0] + py * v[1] + pz * v[2];
+      const d = px * w[0] + py * w[1] + pz * w[2];
+      const f = D / (D - d);
+      return [cx + sc * f * a, cy - sc * f * b, d];
+    };
+    const Pd = (x, y, z) => P(x / 100, y / 100, z / ZLIM);
+
+    const line = (p, q, color, lw) => {
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+      ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.stroke();
+    };
+
+    // ---- back panes + grid
+    const wx = w[0] > 0 ? 0 : 1, wy = w[1] > 0 ? 0 : 1, wz = w[2] >= 0 ? 0 : 1;
+    const quad = pts => {
+      ctx.beginPath();
+      pts.forEach((p, i) => { const q = P(p[0], p[1], p[2]); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(240,240,240,0.65)'; ctx.fill();
+      ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = 1.2 * g; ctx.stroke();
+    };
+    quad([[wx, 0, 0], [wx, 1, 0], [wx, 1, 1], [wx, 0, 1]]);
+    quad([[0, wy, 0], [1, wy, 0], [1, wy, 1], [0, wy, 1]]);
+    quad([[0, 0, wz], [1, 0, wz], [1, 1, wz], [0, 1, wz]]);
+
+    const ticks = [0, 0.2, 0.4, 0.6, 0.8, 1];
+    const gridC = '#cdcdcd', gw = 1.1 * g;
+    ticks.forEach(t => {
+      line(P(wx, t, 0), P(wx, t, 1), gridC, gw);
+      line(P(t, wy, 0), P(t, wy, 1), gridC, gw);
+      line(P(t, 0, wz), P(t, 1, wz), gridC, gw);
+      line(P(0, t, wz), P(1, t, wz), gridC, gw);
+    });
+
+    // ---- floor items: contour + data
+    if (state.showContour) {
+      const levels = contourLevels();
+      const lo = levels[0], hi = levels[levels.length - 1];
+      levels.forEach(L => {
+        const segs = contourSegments(L);
+        ctx.beginPath();
+        segs.forEach(s => {
+          const p = Pd(s[0], s[1], 0), q = Pd(s[2], s[3], 0);
+          ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+        });
+        ctx.strokeStyle = viridis(hi > lo ? (L - lo) / (hi - lo) : 0);
+        ctx.lineWidth = 2 * g; ctx.stroke();
+      });
+    }
+
+    if (state.showData) {
+      const pts = samplePoints().map(p => Pd(p[0], p[1], 0));
+      let dmin = Infinity, dmax = -Infinity;
+      pts.forEach(p => { dmin = Math.min(dmin, p[2]); dmax = Math.max(dmax, p[2]); });
+      ctx.fillStyle = COL.samp;
+      pts.forEach(p => {
+        const nrm = dmax > dmin ? (dmax - p[2]) / (dmax - dmin) : 0;   // 0 = nearest
+        ctx.globalAlpha = 0.7 * (1 - 0.7 * nrm);
+        ctx.beginPath(); ctx.arc(p[0], p[1], 4.4 * g, 0, 2 * Math.PI); ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+    }
+
+    // ---- axes (x and y tick labels on the front-bottom edges)
+    const zl = w[2] >= 0 ? 0 : 1;
+    function axisEdge(which) {
+      let best = null;
+      for (const o of [0, 1]) {
+        const A = which === 0 ? [0, o, zl] : [o, 0, zl];
+        const B = which === 0 ? [1, o, zl] : [o, 1, zl];
+        const m = which === 0 ? P(0.5, o, zl) : P(o, 0.5, zl);
+        const cand = { A, B, m };
+        if (!best) { best = cand; continue; }
+        const dy = m[1] - best.m[1];
+        if (Math.abs(dy) > 1e-4 * S) { if (dy > 0) best = cand; }
+        else if (which === 1) { if (m[0] > best.m[0]) best = cand; }
+        else if (m[2] > best.m[2]) best = cand;
+      }
+      return best;
+    }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const eX = axisEdge(0), eY = axisEdge(1);
+    [0, 1].forEach(which => {
+      const e = which === 0 ? eX : eY;
+      const pA = P(e.A[0], e.A[1], e.A[2]), pB = P(e.B[0], e.B[1], e.B[2]);
+      const dx = pB[0] - pA[0], dy = pB[1] - pA[1], len = Math.hypot(dx, dy);
+      line(pA, pB, AXIS, 1.8 * g);
+      if (len < 0.16 * sc) return;                       // axis seen end-on: no readable ticks
+      let nx = -dy / len, ny = dx / len;
+      const mx = (pA[0] + pB[0]) / 2 - cx, my = (pA[1] + pB[1]) / 2 - cy;
+      if (nx * mx + ny * my < 0) { nx = -nx; ny = -ny; }
+      ctx.font = `${fs}px ${FONT}`;
+      ctx.fillStyle = INK;
+      // thin out or drop tick labels when the axis is foreshortened and they would overlap
+      const spacing = len / 5;
+      const need = Math.abs(dx / len) * fs * 1.9 + Math.abs(dy / len) * fs * 1.05;
+      const lblStep = spacing >= need ? 1 : (spacing * 2 >= need ? 2 : 0);
+      ticks.forEach((t, ti) => {
+        const q = which === 0 ? P(t, e.A[1], zl) : P(e.A[0], t, zl);
+        line(q, [q[0] + nx * 7 * g, q[1] + ny * 7 * g], AXIS, 1.6 * g);
+        if (lblStep === 0 || ti % lblStep !== 0) return;
+        const off = 12 * g + fs * 0.55 + Math.abs(nx) * fs * 0.7;
+        // the tick where the two axes meet is shared: slide its label along the axis so the labels don't collide
+        const cornerT = which === 0 ? eY.A[0] : eX.A[1];
+        const slide = Math.abs(t - cornerT) < 1e-9 ? (cornerT === 1 ? -1 : 1) * fs * 0.95 : 0;
+        ctx.fillText(String(Math.round(t * 100)),
+                     q[0] + nx * off + (dx / len) * slide,
+                     q[1] + ny * off + (dy / len) * slide);
+      });
+      // axis label  Ω_X / Ω_Y
+      const lfs = 38 * g;
+      const lx = (pA[0] + pB[0]) / 2 + nx * (fs * 3.0 + Math.abs(nx) * fs * 0.8);
+      const ly = (pA[1] + pB[1]) / 2 + ny * (fs * 3.0 + Math.abs(nx) * fs * 0.8);
+      ctx.font = `${lfs}px ${FONT}`;
+      const wO = ctx.measureText('Ω').width;
+      ctx.font = `${lfs * 0.62}px ${FONT}`;
+      const wS = ctx.measureText(which === 0 ? 'X' : 'Y').width;
+      const x0 = lx - (wO + wS) / 2;
+      ctx.textAlign = 'left';
+      ctx.font = `${lfs}px ${FONT}`;
+      ctx.fillText('Ω', x0, ly);
+      ctx.font = `${lfs * 0.62}px ${FONT}`;
+      ctx.fillText(which === 0 ? 'X' : 'Y', x0 + wO, ly + lfs * 0.22);
+      ctx.textAlign = 'center';
+    });
+
+    // ---- wireframe (every 3rd row/column + the last, like plot_wireframe's default 50 lines)
+    if (state.showMesh) {
+      ctx.strokeStyle = 'rgba(31,119,180,0.4)';
+      ctx.lineWidth = 1.5 * g;
+      const idxs = [];
+      for (let i = 0; i < N; i += 3) idxs.push(i);
+      if (idxs[idxs.length - 1] !== N - 1) idxs.push(N - 1);
+      idxs.forEach(i => {
+        ctx.beginPath();
+        for (let k = 0; k < N; k++) {
+          const p = Pd(k, i, Z[i * N + k]);
+          k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]);
+        }
+        ctx.stroke();
+        ctx.beginPath();
+        for (let k = 0; k < N; k++) {
+          const p = Pd(i, k, Z[k * N + i]);
+          k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]);
+        }
+        ctx.stroke();
+      });
+    }
+
+    // ---- conditional slices on the surface
+    ctx.lineWidth = 4.2 * g;
+    if (state.showYgivenX) {
+      ctx.strokeStyle = COL.pyx; ctx.beginPath();
+      for (let iy = 0; iy < N; iy++) {
+        const p = Pd(state.xcond, iy, Z[iy * N + state.xcond]);
+        iy ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]);
+      }
+      ctx.stroke();
+    }
+    if (state.showXgivenY) {
+      ctx.strokeStyle = COL.pxy; ctx.beginPath();
+      for (let ix = 0; ix < N; ix++) {
+        const p = Pd(ix, state.ycond, Z[state.ycond * N + ix]);
+        ix ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // ------------------------------------------------- 2D marginal/cond. plots
+  function pathD(ys, sx, sy) {
+    let d = '', pen = false;
+    for (let i = 0; i < ys.length; i++) {
+      if (!Number.isFinite(ys[i])) { pen = false; continue; }
+      d += (pen ? 'L' : 'M') + sx(i).toFixed(1) + ',' + sy(ys[i]).toFixed(1);
+      pen = true;
+    }
+    return d;
+  }
+
+  function drawPanel(svg, wrap, curves) {
+    const W = Math.floor(wrap.clientWidth), H = Math.floor(wrap.clientHeight);
+    const u = clamp(W / 548, 0.6, 1.4);
+    const fs = Math.round(22 * u);
+    const x0 = Math.round(26 * u), x1 = W - Math.round(26 * u);
+    const y0 = Math.round(16 * u), y1 = H - Math.round(fs * 2.5);
+    const sx = x => x0 + (x + 5) / 110 * (x1 - x0);       // xlim = (-5, 105): matplotlib's 5% margins
+    const sy = y => y1 - y / 0.07 * (y1 - y0);            // ylim = (0, 0.07)
+
+    svg.setAttribute('width', W);
+    svg.setAttribute('height', H);
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const cid = svg.id + '-clip';
+    let s = `<defs><clipPath id="${cid}"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath></defs>`;
+
+    // only the bottom spine and x ticks are shown
+    s += `<line x1="${x0}" x2="${x1}" y1="${y1}" y2="${y1}" stroke="var(--axis)" stroke-width="1.6"/>`;
+    for (let t = 0; t <= 100; t += 20) {
+      const px = sx(t).toFixed(1);
+      s += `<line x1="${px}" x2="${px}" y1="${y1}" y2="${y1 + 7}" stroke="var(--axis)" stroke-width="1.6"/>`;
+      s += `<text x="${px}" y="${y1 + 10 + fs}" text-anchor="middle" font-size="${fs}">${t}</text>`;
+    }
+
+    s += `<g clip-path="url(#${cid})" fill="none" stroke-linejoin="round">`;
+    curves.forEach(c => {
+      if (!c.vis) return;
+      const d = pathD(c.ys, sx, sy);
+      if (d) s += `<path d="${d}" stroke="${c.color}" stroke-width="${(c.lw * u).toFixed(1)}"/>`;
+    });
+    s += `</g>`;
+
+    // legend (upper left) lists the curves that are switched on
+    const vis = curves.filter(c => c.vis);
+    if (vis.length) {
+      const lfs = Math.round(fs * 1.15), rowH = lfs * 1.5, pad = lfs * 0.5, hw = lfs * 1.8;
+      ctx.font = `${lfs}px ${FONT}`;
+      const tw = Math.max(...vis.map(c => ctx.measureText(c.label).width));
+      const bw = pad * 2 + hw + lfs * 0.5 + tw, bh = pad * 1.2 + vis.length * rowH;
+      const bx = x0 + 10 * u, by = y0 + 8 * u;
+      s += `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="8" fill="#fff" fill-opacity="0.88" stroke="#cfcfcf"/>`;
+      vis.forEach((c, i) => {
+        const cy2 = by + pad * 0.6 + rowH * (i + 0.5);
+        s += `<line x1="${bx + pad}" x2="${bx + pad + hw}" y1="${cy2}" y2="${cy2}" stroke="${c.color}" stroke-width="${Math.min(c.lw * u, 11 * u).toFixed(1)}"/>`;
+        s += `<text x="${bx + pad + hw + lfs * 0.5}" y="${cy2}" dominant-baseline="central" font-size="${lfs}">${c.label}</text>`;
+      });
+    }
+    svg.innerHTML = s;
+  }
+
+  function drawPanels() {
+    drawPanel($('svgY'), $('wrapY'), [
+      { ys: pYarr, color: COL.py, lw: 14, vis: state.showY, label: 'p(y)' },
+      { ys: condY(state.xcond), color: COL.pyx, lw: 7, vis: state.showYgivenX, label: `p(y|X=${state.xcond})` },
+    ]);
+    drawPanel($('svgX'), $('wrapX'), [
+      { ys: pXarr, color: COL.px, lw: 14, vis: state.showX, label: 'p(x)' },
+      { ys: condX(state.ycond), color: COL.pxy, lw: 7, vis: state.showXgivenY, label: `p(x|Y=${state.ycond})` },
+    ]);
+  }
+
+  function drawAll() { draw3D(); drawPanels(); }
+  let raf = 0;
+  function scheduleDraw3D() {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; draw3D(); });
+  }
+
+  // -------------------------------------------------------------- controls
+  const f1 = v => v.toFixed(1).replace('-', '−');
+  function setLabels() {
+    $('lStdX').textContent = `Std[X]=${f1(state.stdX)}`;
+    $('lStdY').textContent = `Std[Y]=${f1(state.stdY)}`;
+    $('lRho').textContent = `rhoXY=${f1(state.rho)}`;
+    $('lX').textContent = `x=${state.xcond}`;
+    $('lY').textContent = `y=${state.ycond}`;
+  }
+
+  function onGaussianSlider() {
+    state.stdX = +$('sStdX').value / 10;
+    state.stdY = +$('sStdY').value / 10;
+    state.rho = +$('sRho').value / 10;
+    setLabels();
+    computeZ();
+    drawAll();
+  }
+  ['sStdX', 'sStdY', 'sRho'].forEach(id => $(id).addEventListener('input', onGaussianSlider));
+
+  $('sX').addEventListener('input', () => { state.xcond = +$('sX').value; setLabels(); drawAll(); });
+  $('sY').addEventListener('input', () => { state.ycond = +$('sY').value; setLabels(); drawAll(); });
+
+  const checks = {
+    cbMesh: 'showMesh', cbContour: 'showContour', cbData: 'showData',
+    cbY: 'showY', cbYgX: 'showYgivenX', cbX: 'showX', cbXgY: 'showXgivenY',
+  };
+  Object.entries(checks).forEach(([id, key]) => {
+    $(id).checked = state[key];
+    $(id).addEventListener('change', () => { state[key] = $(id).checked; drawAll(); });
+  });
+
+  $('bSample').addEventListener('click', () => { newSamples(); draw3D(); });
+
+  const setView = (azim, elev, roll) => { state.azim = azim; state.elev = elev; state.roll = roll; draw3D(); };
+  $('bX').addEventListener('click', () => setView(-90, 0, 0));
+  $('bY').addEventListener('click', () => setView(0, 0, 0));
+  $('bBird').addEventListener('click', () => setView(0, 90, 90));
+  $('bReset').addEventListener('click', () => setView(AZIM0, ELEV0, ROLL0));
+
+  // drag to rotate (same mapping as matplotlib's mouse rotation)
+  let drag = null;
+  cv.addEventListener('pointerdown', e => {
+    cv.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY };
+    cv.classList.add('drag');
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) / stageK, dy = (e.clientY - drag.y) / stageK;
+    drag.x = e.clientX; drag.y = e.clientY;
+    const S = Math.min(wrap3.clientWidth, wrap3.clientHeight);
+    const roll = state.roll * Math.PI / 180;
+    const delev = (dy / S) * 180 * Math.cos(roll) + (dx / S) * 180 * Math.sin(roll);
+    const dazim = (dy / S) * 180 * Math.sin(roll) - (dx / S) * 180 * Math.cos(roll);
+    state.elev = clamp(state.elev + delev, -90, 90);
+    state.azim = ((state.azim + dazim + 180) % 360 + 360) % 360 - 180;
+    scheduleDraw3D();
+  });
+  const endDrag = () => { drag = null; cv.classList.remove('drag'); };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const params = new URLSearchParams(location.search);
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    stageK = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${stageK})`;
+    rs = (window.devicePixelRatio || 1) * stageK;
+    sizeCanvas();
+    drawAll();
+  }
+  window.addEventListener('resize', fit);
+
+  newSamples();
+  computeZ();
+  setLabels();
+  fit();
+})();
+</script>
+</body>
+</html>
