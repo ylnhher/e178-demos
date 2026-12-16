@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Largest apple estimator</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --grid: #b9bdc4;
+    --axis: #2b2f36;
+    --thumb: #2b2f36;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  html, body { height: 100%; overflow: hidden; }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    padding: 36px 56px 48px;
+    background: var(--bg);
+  }
+  h1 {
+    font-size: 46px;
+    font-weight: 600;
+    margin: 0;
+    line-height: 1.15;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+  }
+
+  .controls {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 48px;
+    padding: 26px 44px;
+  }
+  .controls label {
+    font-size: 38px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    min-width: 170px;
+  }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    flex: 1 1 auto;
+    height: 40px;
+    margin: 0;
+    background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 10px; border-radius: 5px; background: var(--border);
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    box-sizing: border-box;
+    width: 34px; height: 34px; margin-top: -12px;
+    border-radius: 50%;
+    background: var(--thumb);
+    border: 4px solid var(--card);
+    box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 10px; border-radius: 5px; background: var(--border);
+  }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    background: var(--thumb);
+    border: 4px solid var(--card);
+    box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+
+  .plot { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden; }
+  svg { display: block; }
+  svg text { fill: var(--ink); font-family: inherit; }
+
+  .legend {
+    position: absolute;
+    background: rgba(255, 255, 255, 0.88);
+    border: 1.5px solid #cdd1d7;
+    border-radius: 10px;
+    padding: 10px 20px 10px 16px;
+    line-height: 1.38;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .legend .row { display: flex; align-items: center; gap: 16px; white-space: nowrap; }
+  .legend .sw { flex: none; width: 64px; height: 7px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>Largest apple estimator</h1>
+
+  <section class="card plot" id="wrap">
+    <svg id="plot" role="img" aria-label="Sampling distributions of three estimators of the largest apple size"></svg>
+    <div class="legend" id="legend"></div>
+  </section>
+
+  <section class="card controls">
+    <label for="scale" id="nlabel">N = 1</label>
+    <input type="range" id="scale" min="1" max="66" step="1" value="1" aria-label="Number of apples picked, N">
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---------------------------------------------------------------- helpers
+  const linspace = (a, b, n) => Array.from({ length: n }, (_, i) => a + (b - a) * i / (n - 1));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  // ------------------------------------------------------------------ model
+  // N apple sizes are drawn uniformly from [0, B]; each estimator tries to recover B.
+  //   Max value        M
+  //   2*(Sample mean)  2 * (X1+...+XN)/N
+  //   K*(Max value)    ((N+1)/N) * M          (unbiased: mean is exactly B)
+  //
+  // ?legacy=1 reproduces the numbers of the original Python demo, whose
+  // 2*(Sample mean) and K*(Max value) densities were missing their scale (Jacobian)
+  // factor and whose std formulas were those of the sample mean / of sqrt(K)*M.
+  const params = new URLSearchParams(location.search);
+  const LEGACY = params.get('legacy') === '1';
+
+  const B = 1, NMAX = 66;
+  const XS = linspace(0, 1.1 * B, 200);
+
+  const maxPdf = (x, N) => (x >= B ? 0 : (N / B) * Math.pow(x / B, N - 1));
+  const maxStd = N => Math.sqrt(N / (N + 2)) / (N + 1) * B;
+
+  // Density of a sum of N Uniform(0,1) variables (Irwin-Hall = cardinal B-spline).
+  // Triangular recursion with only non-negative terms: stable for every N
+  // (the alternating-sum formula loses all precision for N above ~25).
+  const scratch = new Float64Array(NMAX + 1);
+  function irwinHall(s, N) {
+    if (!(s >= 0 && s < N)) return 0;
+    const j = Math.floor(s), A = scratch;
+    for (let m = 0; m < N; m++) A[m] = (m === j) ? 1 : 0;
+    for (let k = 2; k <= N; k++) {
+      const len = N - k + 1;
+      for (let m = 0; m < len; m++) {
+        const t = s - m;
+        A[m] = (t / (k - 1)) * A[m] + ((k - t) / (k - 1)) * A[m + 1];
+      }
+    }
+    return A[0];
+  }
+
+  const EST = [
+    { name: 'Max value', color: '#c71585', level: 0,
+      pdf: (x, N) => maxPdf(x, N),
+      mean: N => B * N / (N + 1),
+      std: N => maxStd(N) },
+    { name: '2*(Sample mean)', color: '#4682b4', level: -1,
+      pdf: (x, N) => irwinHall(N * x / (2 * B), N) * N / (2 * B) * (LEGACY ? 2 : 1),
+      mean: N => B,
+      std: N => (LEGACY ? B / Math.sqrt(12 * N) : B / Math.sqrt(3 * N)) },
+    { name: 'K*(Max value)', color: '#3cb371', level: -2,
+      pdf: (x, N) => maxPdf(x * N / (N + 1), N) * (LEGACY ? 1 : N / (N + 1)),
+      mean: N => B,
+      std: N => (LEGACY ? maxStd(N) * Math.sqrt((N + 1) / N) : B / Math.sqrt(N * (N + 2))) },
+  ];
+
+  // curves are computed on demand and cached per N
+  const cache = new Map();
+  function curves(N) {
+    let c = cache.get(N);
+    if (!c) {
+      c = EST.map(e => Float64Array.from(XS, x => e.pdf(x, N)));
+      cache.set(N, c);
+    }
+    return c;
+  }
+
+  // ------------------------------------------------------------------- state
+  const state = { N: 1 };
+
+  const scale = document.getElementById('scale');
+  const nlabel = document.getElementById('nlabel');
+  const wrap = document.getElementById('wrap');
+  const svg = document.getElementById('plot');
+  const legend = document.getElementById('legend');
+
+  legend.innerHTML = EST.map(e =>
+    `<div class="row"><i class="sw" style="background:${e.color}"></i><span></span></div>`).join('');
+  const legendText = [...legend.querySelectorAll('span')];
+
+  // ----------------------------------------------------------------- drawing
+  let lastW = 0, lastH = 0;
+  const XTICKS = [0, 0.2, 0.4, 0.6, 0.8, 1.0];
+  const YTICKS = [0, 5, 10, 15, 20];
+  const YLIM = [-3, 20];
+  const n1 = v => v.toFixed(1);
+
+  function render() {
+    const N = state.N;
+    const W = Math.max(300, Math.floor(wrap.clientWidth));
+    const H = Math.max(200, Math.floor(wrap.clientHeight));
+    lastW = W; lastH = H;
+    const fs = clamp(Math.round(W / 52), 14, 40);       // tick-label font size
+    const u = fs / 34;                                   // global size factor
+
+    const x0 = Math.round(fs * 2.3), x1 = W - Math.round(fs * 0.9);
+    const y0 = Math.round(fs * 0.6), y1 = H - Math.round(fs * 1.9);
+    const xmax = XS[XS.length - 1];
+    const sx = x => x0 + x / xmax * (x1 - x0);
+    const sy = y => y1 - (y - YLIM[0]) / (YLIM[1] - YLIM[0]) * (y1 - y0);
+
+    svg.setAttribute('width', W);
+    svg.setAttribute('height', H);
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+    let s = `<defs><clipPath id="clip"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath></defs>`;
+
+    // dotted grid
+    const dot = `stroke="var(--grid)" stroke-width="${n1(2 * u)}" stroke-dasharray="0.1 ${n1(7 * u)}" stroke-linecap="round"`;
+    XTICKS.forEach(t => { s += `<line x1="${n1(sx(t))}" x2="${n1(sx(t))}" y1="${y0}" y2="${y1}" ${dot}/>`; });
+    YTICKS.forEach(t => { s += `<line x1="${x0}" x2="${x1}" y1="${n1(sy(t))}" y2="${n1(sy(t))}" ${dot}/>`; });
+
+    // left spine + y ticks/labels
+    s += `<line x1="${x0}" x2="${x0}" y1="${y0}" y2="${y1}" stroke="var(--axis)" stroke-width="${n1(2 * u)}"/>`;
+    YTICKS.forEach(t => {
+      s += `<line x1="${x0 - 9 * u}" x2="${x0}" y1="${n1(sy(t))}" y2="${n1(sy(t))}" stroke="var(--axis)" stroke-width="${n1(2 * u)}"/>`;
+      s += `<text x="${x0 - 14 * u}" y="${n1(sy(t))}" text-anchor="end" dominant-baseline="central" font-size="${fs}">${t}</text>`;
+    });
+
+    // x axis sits at y = 0 (as in the original); its ticks hang below it,
+    // the tick labels are placed under the plot so they never cover the markers
+    s += `<line x1="${x0}" x2="${x1}" y1="${n1(sy(0))}" y2="${n1(sy(0))}" stroke="var(--axis)" stroke-width="${n1(2.2 * u)}"/>`;
+    XTICKS.forEach(t => {
+      s += `<line x1="${n1(sx(t))}" x2="${n1(sx(t))}" y1="${n1(sy(0))}" y2="${n1(sy(0) + 9 * u)}" stroke="var(--axis)" stroke-width="${n1(2 * u)}"/>`;
+      s += `<text x="${n1(sx(t))}" y="${y1 + 10 * u + fs}" text-anchor="middle" font-size="${fs}">${t.toFixed(1)}</text>`;
+    });
+
+    // data (clipped to the axes box, like matplotlib)
+    const P = curves(N);
+    const E = EST.map(e => e.mean(N)), SD = EST.map(e => e.std(N));
+    s += `<g clip-path="url(#clip)">`;
+    EST.forEach((e, k) => {
+      const pts = Array.from(XS, (x, i) => `${n1(sx(x))},${n1(sy(P[k][i]))}`).join(' ');
+      s += `<polyline points="${pts}" fill="none" stroke="${e.color}" stroke-width="${n1(7 * u)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+      const ym = sy(e.level - 0.5), xl = sx(E[k] - SD[k]), xr = sx(E[k] + SD[k]), t = 12 * u;
+      s += `<line x1="${n1(xl)}" x2="${n1(xr)}" y1="${n1(ym)}" y2="${n1(ym)}" stroke="${e.color}" stroke-width="${n1(4 * u)}"/>`;
+      [xl, xr].forEach(px => {
+        s += `<path d="M${n1(px - t)},${n1(ym)}H${n1(px + t)}M${n1(px)},${n1(ym - t)}V${n1(ym + t)}" stroke="${e.color}" stroke-width="${n1(4.5 * u)}" fill="none"/>`;
+      });
+    });
+    // mean markers on top
+    EST.forEach((e, k) => {
+      const mx = sx(E[k]), ym = sy(e.level - 0.5), t = 14 * u;
+      s += `<polygon points="${n1(mx)},${n1(ym - t)} ${n1(mx - t)},${n1(ym + t * 0.8)} ${n1(mx + t)},${n1(ym + t * 0.8)}" fill="${e.color}"/>`;
+    });
+    s += `</g>`;
+    svg.innerHTML = s;
+
+    // legend (HTML box, top-left inside the axes)
+    legend.style.left = (x0 + 16 * u) + 'px';
+    legend.style.top = (y0 + 14 * u) + 'px';
+    legend.style.fontSize = Math.round(fs * 0.95) + 'px';
+    EST.forEach((e, k) => { legendText[k].textContent = `stddev = ${SD[k].toFixed(3)} ... ${e.name}`; });
+
+    svg.setAttribute('aria-label',
+      `Sampling distributions for N = ${N}. ` + EST.map((e, k) => `${e.name}: mean ${E[k].toFixed(3)}, stddev ${SD[k].toFixed(3)}`).join('; '));
+  }
+
+  // ------------------------------------------------------------ interactions
+  function setN(n) {
+    state.N = clamp(Math.round(n), 1, NMAX);
+    nlabel.textContent = `N = ${state.N}`;
+    render();
+  }
+  scale.addEventListener('input', () => setN(+scale.value));
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  //   ?legacy=1    -> numbers of the original Python demo (see model comment above)
+  const stage = document.getElementById('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  new ResizeObserver(() => {
+    if (Math.floor(wrap.clientWidth) !== lastW || Math.floor(wrap.clientHeight) !== lastH) render();
+  }).observe(wrap);
+
+  // exposed for testing
+  window.appleModel = { names: EST.map(e => e.name), pdf: (k, x, N) => EST[k].pdf(x, N), mean: (k, N) => EST[k].mean(N), std: (k, N) => EST[k].std(N) };
+
+  setN(+scale.value);
+})();
+</script>
+</body>
+</html>
