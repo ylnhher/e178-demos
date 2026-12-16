@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLE for 1D Gaussian distribution</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --axis: #2b2f36;
+    --accent: #1f77b4;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 30px 56px 40px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+
+  /* ---------- plots ---------- */
+  .viz {
+    flex: 1; min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 20px;
+  }
+  .plot { position: relative; overflow: hidden; min-height: 0; min-width: 0; }
+  .p3d { grid-column: 1; grid-row: 1 / span 2; }
+  .plot canvas, .plot svg { position: absolute; left: 0; top: 0; display: block; }
+  canvas { cursor: grab; touch-action: none; }
+  canvas.drag { cursor: grabbing; }
+  svg text { fill: var(--ink); font-family: inherit; }
+
+  /* ---------- controls ---------- */
+  .controls {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 40px;
+    padding: 18px 36px;
+  }
+  .controls h2 {
+    margin: 0; font-size: 24px; font-weight: 600; color: var(--muted);
+    letter-spacing: 0.03em; text-transform: uppercase;
+  }
+  .btn {
+    font: inherit; font-size: 30px;
+    padding: 12px 34px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .btn:hover { background: #f1f5f9; }
+  .btn:active { background: #e3ebf4; }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .nrow { display: flex; align-items: center; gap: 16px; font-size: 32px; }
+  input[type="number"] {
+    font: inherit; font-size: 30px;
+    width: 170px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="number"]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>MLE for 1D Gaussian distribution</h1>
+
+  <section class="viz">
+    <div class="card plot p3d" id="wrap3d"><canvas id="c3d" role="img" aria-label="3D surface of the negative log-likelihood J as a function of mu and sigma squared; drag to rotate"></canvas></div>
+    <div class="card plot" id="wrapS"><svg id="svgS" role="img" aria-label="The N sample points on the real line"></svg></div>
+    <div class="card plot" id="wrapC"><svg id="svgC" role="img" aria-label="Contour plot of the negative log-likelihood"></svg></div>
+  </section>
+
+  <section class="card controls">
+    <h2>Data</h2>
+    <button class="btn" id="bResample">Resample</button>
+    <label class="nrow" for="nIn">N <input type="number" id="nIn" min="1" max="2000" step="1" value="32"></label>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const f1 = v => v.toFixed(1);
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const INK = '#1d2025', AXIS = '#2b2f36';
+
+  // ------------------------------------------------------------- constants
+  const MU_MIN = 0.5, MU_MAX = 1.5, S2_MIN = 0.1, S2_MAX = 0.9;   // mesh of candidate parameters
+  const MU_Y = 1, S2_Y = 0.5;                                      // true parameters
+  const M = 100;                                                   // mesh is M x M
+  const DX = (S2_MAX - S2_MIN) / (M - 1), DY = (MU_MAX - MU_MIN) / (M - 1);
+  const NCAP = 2000;
+  const AZIM0 = 300, ELEV0 = 30;
+
+  // 3D box limits (matplotlib's 5% margins around the data)
+  const XLO = S2_MIN - 0.05 * (S2_MAX - S2_MIN), XHI = S2_MAX + 0.05 * (S2_MAX - S2_MIN);
+  const YLO = MU_MIN - 0.05 * (MU_MAX - MU_MIN), YHI = MU_MAX + 0.05 * (MU_MAX - MU_MIN);
+
+  // ------------------------------------------------------------------ RNG
+  // ?seed=<int> makes the samples reproducible (handy for slides); otherwise Math.random.
+  const params = new URLSearchParams(location.search);
+  function mulberry32(a) {
+    return () => {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  const rand = params.has('seed') ? mulberry32((+params.get('seed')) >>> 0) : Math.random;
+  function randn() {
+    let u = 0;
+    while (u === 0) u = rand();
+    const v = rand();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  // ----------------------------------------------------------------- state
+  const state = { N: 32, Y: [], mean: 0, vari: 0, azim: AZIM0, elev: ELEV0, roll: 0 };
+  let model = null;
+
+  // ----------------------------------------------------------------- viridis
+  const VIRIDIS = ['#440154', '#472d7b', '#3b528b', '#2c728e', '#21918c', '#28ae80', '#5ec962', '#addc30', '#fde725']
+    .map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  function viridis(t) {
+    t = clamp(t, 0, 1) * (VIRIDIS.length - 1);
+    const i = Math.min(VIRIDIS.length - 2, Math.floor(t)), f = t - i;
+    const c = VIRIDIS[i].map((v, k) => Math.round(v + (VIRIDIS[i + 1][k] - v) * f));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+  const VCOL = Array.from({ length: M }, (_, k) => viridis(k / (M - 1)));
+
+  // ------------------------------------------------------------ model build
+  function sample() {
+    const N = state.N;
+    const Y = new Float64Array(N);
+    let s = 0;
+    for (let i = 0; i < N; i++) { Y[i] = MU_Y + Math.sqrt(S2_Y) * randn(); s += Y[i]; }
+    const mean = s / N;
+    let v = 0;
+    for (let i = 0; i < N; i++) v += (Y[i] - mean) ** 2;
+    state.Y = Y; state.mean = mean; state.vari = v / N;            // np.var(ddof=0)
+    buildModel();
+  }
+
+  // 3D surface is drawn as 50 x 50 blocks of 2 x 2 cells (matplotlib's default rcount/ccount)
+  const BI = []; for (let i = 0; i < M - 1; i += 2) BI.push(i); BI.push(M - 1);
+  const NB = BI.length - 1;                                        // 50
+
+  // light direction of matplotlib's default LightSource(azdeg=225, altdeg=19.4712)
+  const LIGHT = [-0.66667, -0.66667, 0.33333];
+  const BASE_RGB = [31, 119, 180];                                 // 'C0'
+
+  function buildModel() {
+    const { N, mean, vari } = state;
+    const J = new Float64Array(M * M);
+    let jmin = Infinity, jmax = -Infinity;
+    for (let i = 0; i < M; i++) {
+      const mu = MU_MIN + i * DY;
+      const ss = N * (vari + (mean - mu) ** 2);                    // sum_i (y_i - mu)^2
+      for (let j = 0; j < M; j++) {
+        const s2 = S2_MIN + j * DX;
+        const v = (N / 2) * Math.log(2 * Math.PI * s2) + ss / (2 * s2);
+        J[i * M + j] = v;
+        if (v < jmin) jmin = v;
+        if (v > jmax) jmax = v;
+      }
+    }
+    const dl = (jmax - jmin) / (M - 1);                            // 100 levels, linspace(min, max)
+    const R = jmax - jmin;
+    const ZLO = jmin - 0.05 * R, ZHI = jmax + 0.05 * R;
+    const nx = X => (X - XLO) / (XHI - XLO);
+    const ny = Y => (Y - YLO) / (YHI - YLO);
+    const nz = Z => (Z - ZLO) / (ZHI - ZLO);
+
+    // ---- contour segments (marching squares), per level for the 2D plot and per block for the 3D plot
+    const lvl = Array.from({ length: M }, () => []);
+    const bseg = Array.from({ length: NB * NB }, () => []);
+    for (let iy = 0; iy < M - 1; iy++) {
+      for (let ix = 0; ix < M - 1; ix++) {
+        const a = J[iy * M + ix], b = J[iy * M + ix + 1], c = J[(iy + 1) * M + ix + 1], d = J[(iy + 1) * M + ix];
+        const mn = Math.min(a, b, c, d), mx = Math.max(a, b, c, d);
+        const k0 = Math.max(1, Math.ceil((mn - jmin) / dl)), k1 = Math.min(M - 2, Math.floor((mx - jmin) / dl));
+        if (k1 < k0) continue;
+        const blk = Math.min(iy >> 1, NB - 1) * NB + Math.min(ix >> 1, NB - 1);
+        for (let k = k0; k <= k1; k++) {
+          const L = jmin + k * dl;
+          const idx = (a > L ? 1 : 0) | (b > L ? 2 : 0) | (c > L ? 4 : 0) | (d > L ? 8 : 0);
+          if (idx === 0 || idx === 15) continue;
+          const e0 = () => [ix + (L - a) / (b - a), iy];
+          const e1 = () => [ix + 1, iy + (L - b) / (c - b)];
+          const e2 = () => [ix + (L - d) / (c - d), iy + 1];
+          const e3 = () => [ix, iy + (L - a) / (d - a)];
+          const add = (p, q) => {
+            const X1 = S2_MIN + p[0] * DX, Y1 = MU_MIN + p[1] * DY, X2 = S2_MIN + q[0] * DX, Y2 = MU_MIN + q[1] * DY;
+            lvl[k].push(X1, Y1, X2, Y2);
+            bseg[blk].push(nx(X1), ny(Y1), nx(X2), ny(Y2), k);
+          };
+          switch (idx) {
+            case 1: case 14: add(e3(), e0()); break;
+            case 2: case 13: add(e0(), e1()); break;
+            case 3: case 12: add(e3(), e1()); break;
+            case 4: case 11: add(e1(), e2()); break;
+            case 6: case 9:  add(e0(), e2()); break;
+            case 7: case 8:  add(e2(), e3()); break;
+            case 5: {
+              if ((a + b + c + d) / 4 > L) { add(e0(), e1()); add(e2(), e3()); } else { add(e3(), e0()); add(e1(), e2()); }
+              break;
+            }
+            case 10: {
+              if ((a + b + c + d) / 4 > L) { add(e3(), e0()); add(e1(), e2()); } else { add(e0(), e1()); add(e2(), e3()); }
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // ---- surface blocks: perimeter polygon, matplotlib-style shaded colour, contour segments
+    const blocks = [];
+    let voff = 0;
+    for (let br = 0; br < NB; br++) {
+      for (let bc = 0; bc < NB; bc++) {
+        const r0 = BI[br], r1 = BI[br + 1], c0 = BI[bc], c1 = BI[bc + 1];
+        const per = [];                                            // cbook._array_perimeter order
+        for (let c = c0; c < c1; c++) per.push([r0, c]);
+        for (let r = r0; r < r1; r++) per.push([r, c1]);
+        for (let c = c1; c > c0; c--) per.push([r1, c]);
+        for (let r = r1; r > r0; r--) per.push([r, c0]);
+        const n = per.length;
+        const D = per.map(([r, c]) => [S2_MIN + c * DX, MU_MIN + r * DY, J[r * M + c]]);
+        // normal exactly as Poly3DCollection / plot_surface compute it (in data coordinates)
+        const i1 = 0, i2 = Math.floor(n / 3), i3 = Math.floor(2 * n / 3);
+        const v1 = [D[i1][0] - D[i2][0], D[i1][1] - D[i2][1], D[i1][2] - D[i2][2]];
+        const v2 = [D[i2][0] - D[i3][0], D[i2][1] - D[i3][1], D[i2][2] - D[i3][2]];
+        const nrm = [v1[1] * v2[2] - v1[2] * v2[1], v1[2] * v2[0] - v1[0] * v2[2], v1[0] * v2[1] - v1[1] * v2[0]];
+        const len = Math.hypot(nrm[0], nrm[1], nrm[2]);
+        const shade = len > 0 ? (nrm[0] * LIGHT[0] + nrm[1] * LIGHT[1] + nrm[2] * LIGHT[2]) / len : 0;
+        const f = 0.3 + 0.7 * (shade + 1) / 2;
+        const col = `rgba(${Math.round(BASE_RGB[0] * f)},${Math.round(BASE_RGB[1] * f)},${Math.round(BASE_RGB[2] * f)},0.5)`;
+
+        const v = new Float32Array(n * 3);
+        D.forEach((p, q) => { v[3 * q] = nx(p[0]); v[3 * q + 1] = ny(p[1]); v[3 * q + 2] = nz(p[2]); });
+        const sg = bseg[br * NB + bc];
+        let kmed = 0;
+        for (let q = 4; q < sg.length; q += 5) kmed += sg[q];
+        kmed = sg.length ? Math.round(kmed / (sg.length / 5)) : 0;
+        blocks.push({ n, v, col, off: voff, segs: sg.length ? Float32Array.from(sg) : null, kmed });
+        voff += n;
+      }
+    }
+
+    model = { J, jmin, jmax, dl, lvl, blocks, vtot: voff, zlo: ZLO, zhi: ZHI, nx, ny, nz,
+              scr: new Float32Array(voff * 2), depth: new Float64Array(blocks.length),
+              order: Array.from({ length: blocks.length }, (_, i) => i) };
+  }
+
+  // ------------------------------------------------------------------- 3D
+  const wrap3 = $('wrap3d');
+  const cv = $('c3d');
+  const ctx = cv.getContext('2d');
+  let rs = 1, stageK = 1;
+
+  function sizeCanvas() {
+    const W = wrap3.clientWidth, H = wrap3.clientHeight;
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    cv.width = Math.round(W * rs);
+    cv.height = Math.round(H * rs);
+  }
+
+  function drawStar(cx, cy, R, color) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 ? R * 0.382 : R, a = -Math.PI / 2 + i * Math.PI / 5;
+      const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+  }
+
+  // label with a math-italic Greek letter, optional superscript 2
+  function drawGreek(ch, sup, x, y, size, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (rot) ctx.rotate(rot);
+    ctx.fillStyle = INK;
+    ctx.textBaseline = 'middle';
+    ctx.font = `italic ${size}px ${FONT}`;
+    const w1 = ctx.measureText(ch).width;
+    ctx.font = `${size * 0.62}px ${FONT}`;
+    const w2 = sup ? ctx.measureText('2').width + size * 0.04 : 0;
+    const x0 = -(w1 + w2) / 2;
+    ctx.textAlign = 'left';
+    ctx.font = `italic ${size}px ${FONT}`;
+    ctx.fillText(ch, x0, 0);
+    if (sup) { ctx.font = `${size * 0.62}px ${FONT}`; ctx.fillText('2', x0 + w1 + size * 0.04, -size * 0.36); }
+    ctx.restore();
+  }
+
+  function draw3D() {
+    if (!model) return;
+    const W = wrap3.clientWidth, H = wrap3.clientHeight;
+    ctx.setTransform(rs, 0, 0, rs, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineJoin = 'round';
+
+    const S = Math.min(W, H), g = S / 760;
+    const sc = S * 0.60, cx = W / 2, cy = H / 2 + S * 0.01;
+
+    // ---- camera (matplotlib view_init(elev, azim, roll) semantics, box aspect 4:4:3)
+    const az = state.azim * Math.PI / 180, el = state.elev * Math.PI / 180, ro = state.roll * Math.PI / 180;
+    const w = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
+    const flip = Math.abs(el) > Math.PI / 2 ? -1 : 1;
+    let u = [-flip * w[1], flip * w[0], 0];
+    const un = Math.hypot(u[0], u[1]);
+    u = un < 1e-9 ? [-flip * Math.sin(az), flip * Math.cos(az), 0] : [u[0] / un, u[1] / un, 0];
+    let v = [w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]];
+    if (ro !== 0) {
+      const th = -ro, c = Math.cos(th), s = Math.sin(th);
+      const u2 = u.map((val, k) => val * c + v[k] * s);
+      const v2 = v.map((val, k) => val * c - u[k] * s);
+      u = u2; v = v2;
+    }
+    const D = 8.4;                                           // eye distance (weak perspective, like matplotlib)
+    let px = 0, py = 0, pd = 0;
+    const proj = (nx, ny, nz) => {                           // normalised box coords (0..1) -> screen + depth
+      const X = nx - 0.5, Y = ny - 0.5, Z = (nz - 0.5) * 0.75;
+      const a = X * u[0] + Y * u[1] + Z * u[2];
+      const b = X * v[0] + Y * v[1] + Z * v[2];
+      const d = X * w[0] + Y * w[1] + Z * w[2];
+      const f = D / (D - d);
+      px = cx + sc * f * a; py = cy - sc * f * b; pd = d;
+    };
+    const P = (nx, ny, nz) => { proj(nx, ny, nz); return [px, py, pd]; };
+    const line = (p, q, color, lw) => {
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+      ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.stroke();
+    };
+
+    // ---- back panes
+    const wx = w[0] > 0 ? 0 : 1, wy = w[1] > 0 ? 0 : 1, wz = w[2] >= 0 ? 0 : 1;
+    const quad = pts => {
+      ctx.beginPath();
+      pts.forEach((p, i) => { const q = P(p[0], p[1], p[2]); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(240,240,240,0.65)'; ctx.fill();
+      ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = 1.2 * g; ctx.stroke();
+    };
+    quad([[wx, 0, 0], [wx, 1, 0], [wx, 1, 1], [wx, 0, 1]]);
+    quad([[0, wy, 0], [1, wy, 0], [1, wy, 1], [0, wy, 1]]);
+    quad([[0, 0, wz], [1, 0, wz], [1, 1, wz], [0, 1, wz]]);
+
+    // ---- axes: x = sigma^2, y = mu (no ticks, like the original), on the lowest on-screen edges
+    const zl = w[2] >= 0 ? 0 : 1;
+    function axisEdge(which) {
+      let best = null;
+      for (const o of [0, 1]) {
+        const A = which === 0 ? [0, o, zl] : [o, 0, zl];
+        const B = which === 0 ? [1, o, zl] : [o, 1, zl];
+        const m = which === 0 ? P(0.5, o, zl) : P(o, 0.5, zl);
+        const cand = { A, B, m };
+        if (!best) { best = cand; continue; }
+        const dy = m[1] - best.m[1];
+        if (Math.abs(dy) > 1e-4 * S) { if (dy > 0) best = cand; }
+        else if (which === 1) { if (m[0] > best.m[0]) best = cand; }
+        else if (m[2] > best.m[2]) best = cand;
+      }
+      return best;
+    }
+    [0, 1].forEach(which => {
+      const e = axisEdge(which);
+      const pA = P(e.A[0], e.A[1], e.A[2]), pB = P(e.B[0], e.B[1], e.B[2]);
+      const dx = pB[0] - pA[0], dy = pB[1] - pA[1], len = Math.hypot(dx, dy);
+      line(pA, pB, AXIS, 1.8 * g);
+      if (len < 0.10 * sc) return;                           // axis seen end-on: no readable label
+      let nx = -dy / len, ny = dx / len;
+      const mx = (pA[0] + pB[0]) / 2 - cx, my = (pA[1] + pB[1]) / 2 - cy;
+      if (nx * mx + ny * my < 0) { nx = -nx; ny = -ny; }
+      const lfs = 46 * g, off = 48 * g + Math.abs(nx) * lfs * 0.25;
+      const lx = (pA[0] + pB[0]) / 2 + nx * off, ly = (pA[1] + pB[1]) / 2 + ny * off;
+      if (which === 0) drawGreek('σ', true, lx, ly, lfs, 0); else drawGreek('μ', false, lx, ly, lfs, 0);
+    });
+
+    // ---- estimate (blue dot) and truth (red star) on the floor of the box; the surface is drawn over them
+    const zfloor = model.nz(model.jmin);
+    const inMesh = state.vari >= S2_MIN && state.vari <= S2_MAX && state.mean >= MU_MIN && state.mean <= MU_MAX;
+    if (inMesh) {
+      proj(model.nx(state.vari), model.ny(state.mean), zfloor);
+      ctx.beginPath(); ctx.arc(px, py, 11 * g, 0, 2 * Math.PI); ctx.fillStyle = '#0000ff'; ctx.fill();
+    }
+    proj(model.nx(S2_Y), model.ny(MU_Y), zfloor);
+    drawStar(px, py, 19 * g, '#ff0000');
+
+    // ---- translucent surface, blocks sorted back to front; contour segments belong to their block
+    const { blocks, scr, depth, order } = model;
+    for (let b = 0; b < blocks.length; b++) {
+      const bl = blocks[b];
+      let ds = 0;
+      for (let q = 0; q < bl.n; q++) {
+        proj(bl.v[3 * q], bl.v[3 * q + 1], bl.v[3 * q + 2]);
+        const o = 2 * (bl.off + q);
+        scr[o] = px; scr[o + 1] = py; ds += pd;
+      }
+      depth[b] = ds / bl.n;
+    }
+    order.sort((a, b) => depth[a] - depth[b]);
+    ctx.lineWidth = 1.25 * g;
+    ctx.lineCap = 'round';
+    const zspan = model.zhi - model.zlo;
+    for (let oi = 0; oi < order.length; oi++) {
+      const bl = blocks[order[oi]];
+      ctx.beginPath();
+      for (let q = 0; q < bl.n; q++) {
+        const o = 2 * (bl.off + q);
+        q ? ctx.lineTo(scr[o], scr[o + 1]) : ctx.moveTo(scr[o], scr[o + 1]);
+      }
+      ctx.closePath();
+      ctx.fillStyle = bl.col;
+      ctx.fill();
+      const sg = bl.segs;
+      if (sg) {
+        ctx.beginPath();
+        for (let q = 0; q < sg.length; q += 5) {
+          const nzv = model.nz(model.jmin + sg[q + 4] * model.dl);
+          proj(sg[q], sg[q + 1], nzv); const ax = px, ay = py;
+          proj(sg[q + 2], sg[q + 3], nzv);
+          ctx.moveTo(ax, ay); ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = VCOL[bl.kmed];
+        ctx.stroke();
+      }
+    }
+    ctx.lineCap = 'butt';
+  }
+
+  // ------------------------------------------------------ 2D panels (SVG)
+  const wrapS = $('wrapS'), svgS = $('svgS'), wrapC = $('wrapC'), svgC = $('svgC');
+  const minus = s => s.replace('-', '−');
+  let lastS = [0, 0], lastC = [0, 0];
+
+  function drawSample() {
+    const W = Math.max(300, Math.floor(wrapS.clientWidth)), H = Math.max(160, Math.floor(wrapS.clientHeight));
+    lastS = [W, H];
+    const u = clamp(H / 400, 0.55, 1.5);
+    const fs = Math.round(30 * u);
+    const x0 = 50, x1 = W - 50, y0 = 14, y1 = H - Math.round(fs * 2.0), ym = (y0 + y1) / 2;
+    const lo = MU_Y - 3 * Math.sqrt(S2_Y), hi = MU_Y + 3 * Math.sqrt(S2_Y);
+    const sx = x => x0 + (x - lo) / (hi - lo) * (x1 - x0);
+
+    svgS.setAttribute('width', W); svgS.setAttribute('height', H); svgS.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    let s = `<defs><clipPath id="clipS"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath></defs>`;
+    s += `<line x1="${x0}" x2="${x1}" y1="${f1(ym)}" y2="${f1(ym)}" stroke="${AXIS}" stroke-width="${f1(2.2 * u)}"/>`;
+    for (let t = Math.ceil(lo); t <= hi; t++) {
+      s += `<line x1="${f1(sx(t))}" x2="${f1(sx(t))}" y1="${f1(ym)}" y2="${f1(ym + 10 * u)}" stroke="${AXIS}" stroke-width="${f1(2 * u)}"/>`;
+      s += `<text x="${f1(sx(t))}" y="${f1(ym + 14 * u + fs * 0.95)}" text-anchor="middle" font-size="${fs}">${minus(String(t))}</text>`;
+    }
+    s += `<g clip-path="url(#clipS)">`;
+    const r = f1(8.5 * u);
+    for (const y of state.Y) s += `<circle cx="${f1(sx(y))}" cy="${f1(ym)}" r="${r}" fill="#ff00ff"/>`;
+    s += `</g>`;
+    svgS.innerHTML = s;
+  }
+
+  function drawContour() {
+    if (!model) return;
+    const W = Math.max(300, Math.floor(wrapC.clientWidth)), H = Math.max(160, Math.floor(wrapC.clientHeight));
+    lastC = [W, H];
+    const u = clamp(H / 400, 0.55, 1.5);
+    const fl = Math.round(clamp(H * 0.115, 22, 58));            // axis-label font size
+    const x0 = Math.round(fl * 1.9), x1 = W - 28, y0 = 18, y1 = H - Math.round(fl * 1.85);
+    const XLIM = [0.3, 0.85], YLIM = [MU_MIN, MU_MAX];
+    const sx = x => x0 + (x - XLIM[0]) / (XLIM[1] - XLIM[0]) * (x1 - x0);
+    const sy = y => y1 - (y - YLIM[0]) / (YLIM[1] - YLIM[0]) * (y1 - y0);
+
+    svgC.setAttribute('width', W); svgC.setAttribute('height', H); svgC.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    let s = `<defs><clipPath id="clipC"><rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/></clipPath></defs>`;
+    s += `<g clip-path="url(#clipC)" fill="none" stroke-width="${f1(2.1 * u)}" stroke-linecap="round">`;
+    for (let k = 1; k < M - 1; k++) {
+      const a = model.lvl[k];
+      if (!a.length) continue;
+      let d = '';
+      for (let q = 0; q < a.length; q += 4) {
+        if (Math.max(a[q], a[q + 2]) < XLIM[0] || Math.min(a[q], a[q + 2]) > XLIM[1]) continue;
+        d += `M${f1(sx(a[q]))} ${f1(sy(a[q + 1]))}L${f1(sx(a[q + 2]))} ${f1(sy(a[q + 3]))}`;
+      }
+      if (d) s += `<path d="${d}" stroke="${VCOL[k]}"/>`;
+    }
+    // MLE estimate (blue dot) and true parameters (red star)
+    s += `<circle cx="${f1(sx(state.vari))}" cy="${f1(sy(state.mean))}" r="${f1(13 * u)}" fill="#0000ff" stroke="none"/>`;
+    const cxs = sx(S2_Y), cys = sy(MU_Y), R = 24 * u;
+    const star = Array.from({ length: 10 }, (_, i) => {
+      const rr = i % 2 ? R * 0.382 : R, an = -Math.PI / 2 + i * Math.PI / 5;
+      return `${f1(cxs + rr * Math.cos(an))},${f1(cys + rr * Math.sin(an))}`;
+    }).join(' ');
+    s += `<polygon points="${star}" fill="#ff0000" stroke="none"/>`;
+    s += `</g>`;
+    // left + bottom spines, no ticks
+    s += `<line x1="${x0}" x2="${x0}" y1="${y0}" y2="${y1}" stroke="${AXIS}" stroke-width="${f1(2.2 * u)}"/>`;
+    s += `<line x1="${x0}" x2="${x1}" y1="${y1}" y2="${y1}" stroke="${AXIS}" stroke-width="${f1(2.2 * u)}"/>`;
+    // axis labels: mu (rotated) and sigma^2
+    s += `<text transform="translate(${f1(x0 - fl * 0.95)} ${f1((y0 + y1) / 2)}) rotate(-90)" text-anchor="middle" dominant-baseline="central" font-size="${fl}" font-style="italic">μ</text>`;
+    s += `<text x="${f1((x0 + x1) / 2)}" y="${f1(y1 + fl * 1.2)}" text-anchor="middle" dominant-baseline="central" font-size="${fl}"><tspan font-style="italic">σ</tspan><tspan font-size="${f1(fl * 0.62)}" dy="${f1(-fl * 0.36)}">2</tspan></text>`;
+    svgC.innerHTML = s;
+  }
+
+  const draw2D = () => { drawSample(); drawContour(); };
+  const drawAll = () => { draw3D(); draw2D(); };
+
+  let raf = 0;
+  const scheduleDraw3D = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; draw3D(); }); };
+
+  // -------------------------------------------------------------- controls
+  const nIn = $('nIn');
+  function resample() { sample(); drawAll(); }
+
+  $('bResample').addEventListener('click', resample);
+  nIn.addEventListener('input', () => {
+    const n = parseInt(nIn.value, 10);
+    if (!Number.isFinite(n) || n < 1) return;               // ignore invalid text, like the original's ValueError branch
+    state.N = Math.min(n, NCAP);
+    resample();
+  });
+  nIn.addEventListener('change', () => { nIn.value = state.N; });
+
+  // drag to rotate (same mapping as matplotlib's mouse rotation); double-click resets the view
+  let drag = null;
+  cv.addEventListener('pointerdown', e => {
+    cv.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY };
+    cv.classList.add('drag');
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) / stageK, dy = (e.clientY - drag.y) / stageK;
+    drag.x = e.clientX; drag.y = e.clientY;
+    const S = Math.min(wrap3.clientWidth, wrap3.clientHeight);
+    const roll = state.roll * Math.PI / 180;
+    const delev = (dy / S) * 180 * Math.cos(roll) + (dx / S) * 180 * Math.sin(roll);
+    const dazim = (dy / S) * 180 * Math.sin(roll) - (dx / S) * 180 * Math.cos(roll);
+    state.elev = clamp(state.elev + delev, -90, 90);
+    state.azim = ((state.azim + dazim + 180) % 360 + 360) % 360 - 180;
+    scheduleDraw3D();
+  });
+  const endDrag = () => { drag = null; cv.classList.remove('drag'); };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+  cv.addEventListener('dblclick', () => { state.azim = AZIM0; state.elev = ELEV0; state.roll = 0; draw3D(); });
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  //   ?seed=7      -> reproducible samples
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    stageK = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${stageK})`;
+    rs = (window.devicePixelRatio || 1) * stageK;
+    sizeCanvas();
+    drawAll();
+  }
+  window.addEventListener('resize', fit);
+
+  new ResizeObserver(() => {
+    if (Math.floor(wrapS.clientWidth) !== lastS[0] || Math.floor(wrapS.clientHeight) !== lastS[1] ||
+        Math.floor(wrapC.clientWidth) !== lastC[0] || Math.floor(wrapC.clientHeight) !== lastC[1]) draw2D();
+  }).observe(stage);
+
+  // exposed for testing
+  window.mle = { state, get model() { return model; }, resample, setN: n => { state.N = n; nIn.value = n; resample(); }, M, DX, DY, S2_MIN, MU_MIN };
+
+  sample();
+  fit();
+})();
+</script>
+</body>
+</html>
