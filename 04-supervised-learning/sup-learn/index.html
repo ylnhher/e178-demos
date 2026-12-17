@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supervised learning demo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --axis: #2b2f36;
+    --accent: #1f77b4;
+    --thumb: #2b2f36;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+  .body { flex: 1 1 0; min-height: 0; display: flex; gap: 20px; }
+
+  /* ---------- plots ---------- */
+  .plots { flex: 1 1 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; }
+  .plot { position: relative; overflow: hidden; min-height: 0; min-width: 0; }
+  .plot svg { position: absolute; left: 0; top: 0; display: block; }
+  .plot.off { visibility: hidden; }
+  svg text { fill: var(--ink); font-family: inherit; }
+
+  /* the train / test metrics that matplotlib prints inside the axes */
+  .readout {
+    position: absolute; right: 86px; top: 14px;
+    font-size: 28px; line-height: 1.12;
+    padding: 8px 18px 10px;
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    pointer-events: none;
+  }
+  .readout:empty { display: none; }
+  .readout .ttl { text-align: right; margin-bottom: 4px; }
+  .readout .g { display: grid; gap: 1px 30px; justify-items: end; font-variant-numeric: tabular-nums; }
+  .readout .g > :nth-child(3n+1) { justify-self: start; }
+  .readout .g .h { color: var(--muted); }
+
+  /* ---------- sidebar ---------- */
+  .side { flex: none; width: 520px; padding: 16px 26px 18px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
+  .narrow .side { width: 470px; padding-left: 22px; padding-right: 22px; }
+  .narrow .readout { font-size: 23px; right: 70px; top: 10px; padding: 6px 14px 8px; }
+  .narrow .chk, .narrow .ent, .narrow .plabel { font-size: 28px; }
+  .narrow .ent input, .narrow .ent select { font-size: 26px; }
+  .narrow .btn { font-size: 24px; padding: 10px 14px; }
+  .narrow .row .ent > span { width: 90px; }
+  .narrow .row .ent input { width: 88px; }
+  .narrow .ent > span { width: 146px; }
+  .side h2 {
+    margin: 14px 0 -2px; font-size: 23px; font-weight: 600; color: var(--muted);
+    letter-spacing: 0.03em; text-transform: uppercase;
+  }
+  .side h2:first-child { margin-top: 0; }
+  .chk { display: flex; align-items: center; gap: 14px; font-size: 30px; cursor: pointer; user-select: none; white-space: nowrap; }
+  .chk input { width: 30px; height: 30px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
+  .row { display: flex; align-items: center; gap: 12px; }
+  .ent { display: flex; align-items: center; gap: 14px; font-size: 30px; white-space: nowrap; }
+  .ent > span { flex: none; width: 158px; }
+  .row .ent > span { width: 112px; }
+  .ent input, .ent select {
+    font: inherit; font-size: 28px;
+    min-width: 0; width: 100%;
+    padding: 9px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .row .ent { flex: none; }
+  .row .ent input { width: 84px; }
+  .ent select { cursor: pointer; }
+  .ent input:focus-visible, .ent select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .ent input.bad { border-color: #d0342c; background: #fff4f3; }
+  .btn {
+    font: inherit; font-size: 27px;
+    padding: 10px 18px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s;
+  }
+  .btn:hover { background: #f1f5f9; }
+  .btn:active { background: #e3ebf4; }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .plabel { font-size: 30px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 40px; margin: 0; background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 34px; height: 34px; margin-top: -12px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>Supervised learning demo</h1>
+
+  <div class="body">
+    <section class="plots">
+      <div class="card plot" id="wrapMain">
+        <svg id="svgMain" role="img" aria-label="Training and test points, true function, fitted model and joint distribution of x and y"></svg>
+        <div class="readout" id="readout"></div>
+      </div>
+      <div class="card plot off" id="wrapSweep">
+        <svg id="svgSweep" role="img" aria-label="Training and test mean squared error as a function of the model parameter"></svg>
+      </div>
+    </section>
+
+    <aside class="card side">
+      <label class="chk"><input type="checkbox" id="cXY"> Show XY distribution</label>
+      <label class="chk"><input type="checkbox" id="cF"> Show f</label>
+      <label class="ent"><span>stddev X</span><input id="eSX" spellcheck="false" autocomplete="off" inputmode="decimal"></label>
+      <label class="ent"><span>stddev Eps</span><input id="eSE" spellcheck="false" autocomplete="off" inputmode="decimal"></label>
+
+      <h2>Training data</h2>
+      <div class="row">
+        <label class="ent"><span>N train</span><input id="eNtr" spellcheck="false" autocomplete="off" inputmode="numeric"></label>
+        <button class="btn" id="bTr">Resample train</button>
+      </div>
+
+      <h2>Model</h2>
+      <label class="chk"><input type="checkbox" id="cModel"> Show model</label>
+      <label class="ent"><span>Model type</span>
+        <select id="selModel">
+          <option>K-bins</option>
+          <option>KNN</option>
+          <option>Linear regression</option>
+        </select>
+      </label>
+      <div>
+        <div class="plabel" id="pLabel"></div>
+        <input type="range" id="param" step="1" aria-label="Model parameter">
+      </div>
+
+      <h2>Test data</h2>
+      <div class="row">
+        <label class="ent"><span>N test</span><input id="eNte" spellcheck="false" autocomplete="off" inputmode="numeric"></label>
+        <button class="btn" id="bTe">Resample test</button>
+      </div>
+
+      <h2>Parameter sweep</h2>
+      <label class="chk"><input type="checkbox" id="cSweep"> Show parameter sweep</label>
+    </aside>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const INK = '#1d2025';
+
+  // ------------------------------------------------------------ models (ports of the sklearn pieces)
+  const sum = a => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; };
+  const mean = a => sum(a) / a.length;
+
+  // numpy.percentile(sorted, p, method=...) for the two methods sklearn has used for KBinsDiscretizer's quantile bins:
+  // 'linear' (sklearn < 1.9) and 'averaged_inverted_cdf' (sklearn >= 1.9).
+  const lerp = (a, b, t) => t < 0.5 ? a + (b - a) * t : b - (b - a) * (1 - t);    // numpy's two-branch lerp (exact at t = 1)
+  function percentile(sorted, p, method) {
+    const n = sorted.length, q = p / 100;
+    if (method === 'linear') {
+      const vi = (n - 1) * q;
+      if (vi >= n - 1) return sorted[n - 1];
+      if (vi < 0) return sorted[0];
+      const lo = Math.floor(vi), g = vi - lo;
+      return lerp(sorted[lo], sorted[lo + 1], g);
+    }
+    const vi = n * q - 1;                                       // averaged_inverted_cdf
+    if (vi >= n - 1) return sorted[n - 1];
+    if (vi < 0) return sorted[0];
+    const lo = Math.floor(vi), g = (vi - lo) === 0 ? 0.5 : 1;
+    return lerp(sorted[lo], sorted[lo + 1], g);
+  }
+  const OPTS = { quantile: 'averaged_inverted_cdf', cond: 1e-6 };   // sklearn 1.9 behaviour; the page can override
+
+  // KBinsDiscretizer(strategy='quantile', encode='ordinal') followed by the per-bin mean of y
+  function fitKBins(nb, X, Y) {
+    const xs = Float64Array.from(X).sort();
+    let edges = [];
+    const step = 100 / nb;                                       // np.linspace(0, 100, nb + 1)
+    for (let i = 0; i <= nb; i++) edges.push(percentile(xs, i === nb ? 100 : i * step, OPTS.quantile));
+    const kept = [edges[0]];                                   // drop bins narrower than 1e-8, as sklearn does
+    for (let i = 1; i < edges.length; i++) if (edges[i] - edges[i - 1] > 1e-8) kept.push(edges[i]);
+    const inner = kept.slice(1, -1);
+    const bin = x => { let c = 0; while (c < inner.length && inner[c] <= x) c++; return c; };   // searchsorted(side='right')
+    const sy = new Array(nb).fill(0), cnt = new Array(nb).fill(0);
+    for (let i = 0; i < X.length; i++) { const b = bin(X[i]); sy[b] += Y[i]; cnt[b]++; }
+    const ybin = sy.map((s, i) => cnt[i] ? s / cnt[i] : NaN);
+    return x => ybin[bin(x)];
+  }
+
+  // KNeighborsRegressor(n_neighbors=k) in 1-D; (sklearn raises if k > n_samples, here: undefined -> NaN)
+  function fitKNN(k, X, Y) {
+    const n = X.length;
+    if (k > n) return () => NaN;
+    const idx = Array.from({ length: n }, (_, i) => i).sort((a, b) => X[a] - X[b]);
+    const xs = idx.map(i => X[i]), ys = idx.map(i => Y[i]);
+    return x => {
+      let lo = 0, hi = n;                                        // first index with xs >= x
+      while (lo < hi) { const m = (lo + hi) >> 1; if (xs[m] < x) lo = m + 1; else hi = m; }
+      let l = lo - 1, r = lo, s = 0;
+      for (let t = 0; t < k; t++) {
+        if (l < 0) s += ys[r++];
+        else if (r >= n) s += ys[l--];
+        else if (x - xs[l] <= xs[r] - x) s += ys[l--];
+        else s += ys[r++];
+      }
+      return s / k;
+    };
+  }
+
+  // LinearRegression on PolynomialFeatures(q, include_bias=False): centred least squares, minimum-norm
+  // solution through an SVD (one-sided Jacobi); singular values <= cond * s_max are dropped (sklearn >= 1.7 uses
+  // cond = LinearRegression.tol = 1e-6; older versions used scipy's default, machine epsilon).
+  function fitPoly(q, X, Y) {
+    const n = X.length;
+    const A = Array.from({ length: q }, (_, j) => Float64Array.from(X, x => Math.pow(x, j + 1)));   // columns
+    const cm = A.map(mean);
+    A.forEach((c, j) => { for (let i = 0; i < n; i++) c[i] -= cm[j]; });
+    const ym = mean(Y), yc = Float64Array.from(Y, v => v - ym);
+    const V = Array.from({ length: q }, (_, i) => { const v = new Float64Array(q); v[i] = 1; return v; });
+    const dot = (a, b) => { let s = 0; for (let i = 0; i < n; i++) s += a[i] * b[i]; return s; };
+    for (let sweep = 0; sweep < 60; sweep++) {
+      let rot = 0;
+      for (let p = 0; p < q - 1; p++) for (let r = p + 1; r < q; r++) {
+        const alpha = dot(A[p], A[p]), beta = dot(A[r], A[r]), gamma = dot(A[p], A[r]);
+        if (gamma === 0 || Math.abs(gamma) <= 1e-15 * Math.sqrt(alpha * beta)) continue;
+        rot++;
+        const zeta = (beta - alpha) / (2 * gamma);
+        const t = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+        const c = 1 / Math.sqrt(1 + t * t), s = c * t;
+        for (let i = 0; i < n; i++) { const a = A[p][i], b = A[r][i]; A[p][i] = c * a - s * b; A[r][i] = s * a + c * b; }
+        for (let i = 0; i < q; i++) { const a = V[p][i], b = V[r][i]; V[p][i] = c * a - s * b; V[r][i] = s * a + c * b; }
+      }
+      if (!rot) break;
+    }
+    const sv = A.map(c => Math.sqrt(dot(c, c))), smax = Math.max(...sv);
+    const coef = new Float64Array(q);
+    for (let j = 0; j < q; j++) {
+      if (!(sv[j] > OPTS.cond * smax)) continue;
+      const w = dot(A[j], yc) / (sv[j] * sv[j]);
+      for (let i = 0; i < q; i++) coef[i] += w * V[j][i];
+    }
+    let b0 = ym;
+    for (let j = 0; j < q; j++) b0 -= coef[j] * cm[j];
+    return x => { let y = b0, p = 1; for (let j = 0; j < q; j++) { p *= x; y += coef[j] * p; } return y; };
+  }
+
+  // MetaModel.eval_perf -> [MSE, MAE, MAPE, R2]
+  function evalPerf(predict, D) {
+    const n = D ? D.x.length : 0;
+    if (!n) return [NaN, NaN, NaN, NaN];
+    let se = 0, ae = 0, pe = 0;
+    const yb = mean(D.y);
+    let sv = 0;
+    for (let i = 0; i < n; i++) {
+      const e = D.y[i] - predict(D.x[i]);
+      se += e * e; ae += Math.abs(e); pe += Math.abs(e) / Math.abs(D.y[i]);
+      sv += (D.y[i] - yb) ** 2;
+    }
+    const mse = se / n;
+    return [mse, ae / n, pe / n, 1 - mse / (sv / n)];
+  }
+
+  // ------------------------------------------------- matplotlib's automatic tick / contour levels
+  // MaxNLocator(nbins, steps, min_n_ticks).tick_values(vmin, vmax)
+  function maxNTicks(vmin, vmax, nbins, steps, minNTicks) {
+    if (vmax < vmin) [vmin, vmax] = [vmax, vmin];
+    if (vmax === vmin) { vmin -= 1e-13 * Math.max(Math.abs(vmin), 1e-300) || 1e-13; vmax += 1e-13 * Math.max(Math.abs(vmax), 1e-300) || 1e-13; }
+    const dv = vmax - vmin, meanv = (vmax + vmin) / 2;
+    const offset = Math.abs(meanv) / dv < 100 ? 0 : Math.sign(meanv) * Math.pow(10, Math.floor(Math.log10(Math.abs(meanv))));
+    const scale = Math.pow(10, Math.floor(Math.log10(dv / nbins)));
+    vmin -= offset; vmax -= offset;
+    const ext = [...steps.slice(0, -1).map(s => 0.1 * s), ...steps, 10 * steps[1]].map(s => s * scale);
+    const rawStep = (vmax - vmin) / nbins;
+    let istep = ext.findIndex(s => s >= rawStep);
+    if (istep < 0) istep = ext.length - 1;
+    let ticks = [];
+    for (let si = istep; si >= 0; si--) {
+      const step = ext[si];
+      const bestVmin = Math.floor(vmin / step) * step;
+      const tol = offset > 0 ? Math.min(0.4999, Math.max(1e-10, Math.pow(10, Math.log10(Math.abs(offset) / step) - 12))) : 1e-10;
+      const split = x => { const d = Math.floor(x / step); return [d, x / step - d]; };
+      let [d, m] = split(vmin - bestVmin);
+      const low = Math.abs(m - 1) < tol ? d + 1 : d;
+      [d, m] = split(vmax - bestVmin);
+      const high = Math.abs(m) < tol ? d : d + 1;
+      ticks = [];
+      for (let k = low; k <= high; k++) ticks.push(k * step + bestVmin);
+      if (ticks.filter(t => t <= vmax && t >= vmin).length >= minNTicks) break;
+    }
+    return ticks.map(t => t + offset);
+  }
+  const CONTOUR_STEPS = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  const contourLevels = (zmin, zmax) => maxNTicks(zmin, zmax, 8, CONTOUR_STEPS, 1).filter(l => l > zmin && l < zmax);
+
+  // URL options for sklearn-version differences (defaults = scikit-learn 1.9):
+  //   ?quantile=linear  K-bins edges as in scikit-learn < 1.9
+  //   ?cond=2.2e-16     polynomial least squares as in scikit-learn < 1.7 (default cutoff is 1e-6)
+  if (params.get('quantile') === 'linear') OPTS.quantile = 'linear';
+  const condP = parseFloat(params.get('cond'));
+  if (condP >= 0) OPTS.cond = condP;
+
+  // ------------------------------------------------------------------ RNG
+  function mulberry32(a) {
+    return () => {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  const seedP = params.get('seed');
+  const rand = mulberry32(/^\d+$/.test(seedP || '') ? Number(seedP) : Math.floor(Math.random() * 4294967296));
+  function randn() {
+    let u = 0; while (u === 0) u = rand();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand());
+  }
+
+  // ----------------------------------------------------------------- viridis (matplotlib)
+  const VIR = ['#440154','#470d60','#48186a','#482374','#472d7b','#453781','#424086','#3e4989','#3b528b','#375b8d','#33638d','#2f6b8e','#2c728e','#297a8e','#26828e','#23898e','#21918c','#1f988b','#1fa088','#22a785','#28ae80','#32b67a','#3fbc73','#4ec36b','#5ec962','#70cf57','#84d44b','#98d83e','#addc30','#c2df23','#d8e219','#ece51b','#fde725']
+    .map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  function viridis(t) {
+    t = clamp(t, 0, 1) * (VIR.length - 1);
+    const i = Math.min(VIR.length - 2, Math.floor(t)), f = t - i;
+    const c = VIR[i].map((v, k) => Math.round(v + (VIR[i + 1][k] - v) * f));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+
+  // ------------------------------------------------------------------ model
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  const MODELS = {
+    'K-bins':            { label: '# of bins K',       space: range(2, 9),  fit: fitKBins },
+    'KNN':               { label: '# of neighbors K',  space: range(2, 9),  fit: fitKNN },
+    'Linear regression': { label: 'polynomial order',  space: range(1, 10), fit: fitPoly },
+  };
+  const ALIAS = { kbins: 'K-bins', 'k-bins': 'K-bins', knn: 'KNN', linreg: 'Linear regression', lin: 'Linear regression', linear: 'Linear regression', poly: 'Linear regression' };
+
+  const S = {
+    sdX: 2.0, sdE: 0.3, ntrain: 0, ntest: 0,
+    model: 'K-bins', param: 2,
+    showXY: false, showF: false, showModel: false, showSweep: false,
+    tr: { x: [], y: [] }, te: { x: [], y: [] },
+    meta: null,
+  };
+  const trueF = Math.sin;
+  const SQ2PI = Math.sqrt(2 * Math.PI);
+  const normPdf = (x, m, s) => { const z = (x - m) / s; return Math.exp(-0.5 * z * z) / (s * SQ2PI); };
+
+  function sampleData(n) {
+    const x = Array.from({ length: n }, () => S.sdX * randn());
+    const y = x.map(v => trueF(v) + S.sdE * randn());
+    return { x, y };
+  }
+
+  // build_model(): fit the whole parameter range, train / test performance for each
+  function build() {
+    if (!S.tr.x.length) { S.meta = null; return; }
+    const M = MODELS[S.model];
+    const preds = M.space.map(p => M.fit(p, S.tr.x, S.tr.y));
+    S.meta = {
+      space: M.space, preds,
+      train: preds.map(f => evalPerf(f, S.tr)),
+      test: preds.map(f => evalPerf(f, S.te)),
+    };
+  }
+  function updateTest() {
+    if (S.meta) S.meta.test = S.meta.preds.map(f => evalPerf(f, S.te));
+  }
+  const curPred = () => S.meta ? S.meta.preds[S.meta.space.indexOf(S.param)] : null;
+
+  // ------------------------------------------------- p(x, y) contours (get_contour_data + matplotlib levels)
+  const CN = 100;
+  const CX = Array.from({ length: CN }, (_, i) => -6 + 12 * i / (CN - 1));
+  const CY = Array.from({ length: CN }, (_, j) => -1.8 + 3.6 * j / (CN - 1));
+  let contour = { levels: [], segs: [] };
+  function buildContour() {
+    const Z = new Float64Array(CN * CN);
+    let tot = 0;
+    for (let i = 0; i < CN; i++) {
+      const px = normPdf(CX[i], 0, S.sdX), mu = trueF(CX[i]);
+      for (let j = 0; j < CN; j++) { const z = normPdf(CY[j], mu, S.sdE) * px; Z[i * CN + j] = z; tot += z; }
+    }
+    contour = { levels: [], segs: [] };
+    if (!(tot > 0) || !isFinite(tot)) return;
+    let zmin = Infinity, zmax = -Infinity;
+    for (let k = 0; k < Z.length; k++) { Z[k] /= tot; if (Z[k] < zmin) zmin = Z[k]; if (Z[k] > zmax) zmax = Z[k]; }
+    const levels = contourLevels(zmin, zmax);
+    const segs = levels.map(() => []);
+    for (let i = 0; i < CN - 1; i++) {
+      for (let j = 0; j < CN - 1; j++) {
+        const a = Z[i * CN + j], b = Z[(i + 1) * CN + j], c = Z[(i + 1) * CN + j + 1], d = Z[i * CN + j + 1];
+        const mn = Math.min(a, b, c, d), mx = Math.max(a, b, c, d);
+        for (let k = 0; k < levels.length; k++) {
+          const L = levels[k];
+          if (L <= mn || L > mx) continue;
+          const idx = (a > L ? 1 : 0) | (b > L ? 2 : 0) | (c > L ? 4 : 0) | (d > L ? 8 : 0);
+          if (idx === 0 || idx === 15) continue;
+          const x0 = CX[i], x1 = CX[i + 1], y0 = CY[j], y1 = CY[j + 1];
+          const e0 = () => [x0 + (x1 - x0) * (L - a) / (b - a), y0];
+          const e1 = () => [x1, y0 + (y1 - y0) * (L - b) / (c - b)];
+          const e2 = () => [x0 + (x1 - x0) * (L - d) / (c - d), y1];
+          const e3 = () => [x0, y0 + (y1 - y0) * (L - a) / (d - a)];
+          const add = (p, q) => segs[k].push(p[0], p[1], q[0], q[1]);
+          switch (idx) {
+            case 1: case 14: add(e3(), e0()); break;
+            case 2: case 13: add(e0(), e1()); break;
+            case 3: case 12: add(e3(), e1()); break;
+            case 4: case 11: add(e1(), e2()); break;
+            case 6: case 9:  add(e0(), e2()); break;
+            case 7: case 8:  add(e2(), e3()); break;
+            case 5:  if ((a + b + c + d) / 4 > L) { add(e0(), e1()); add(e2(), e3()); } else { add(e3(), e0()); add(e1(), e2()); } break;
+            case 10: if ((a + b + c + d) / 4 > L) { add(e3(), e0()); add(e1(), e2()); } else { add(e0(), e1()); add(e2(), e3()); } break;
+          }
+        }
+      }
+    }
+    contour = { levels, segs };
+  }
+
+  // -------------------------------------------------------------------- drawing
+  const wrapMain = $('wrapMain'), svgMain = $('svgMain'), wrapSweep = $('wrapSweep'), svgSweep = $('svgSweep'), readout = $('readout');
+  const XLIM = 6.6, XX = Array.from({ length: 200 }, (_, i) => -6 + 12 * i / 199);   // x axis limits = +-(6 + 5% margin)
+
+  function polyline(X, Y, xs, ys) {
+    let d = '', pen = false;
+    for (let i = 0; i < xs.length; i++) {
+      const v = ys[i];
+      if (!isFinite(v)) { pen = false; continue; }
+      d += (pen ? 'L' : 'M') + X(xs[i]).toFixed(1) + ' ' + clamp(Y(v), -4000, 4000).toFixed(1);
+      pen = true;
+    }
+    return d;
+  }
+
+  function drawMain() {
+    const W = wrapMain.clientWidth, H = wrapMain.clientHeight;
+    if (!W || !H) return;
+    const L = 58, R = 26, T = 12, B = 50;
+    const pw = W - L - R, ph = H - T - B;
+    const X = x => L + (x + XLIM) / (2 * XLIM) * pw;
+    const Y = y => T + (2 - y) / 4 * ph;
+    svgMain.setAttribute('width', W); svgMain.setAttribute('height', H); svgMain.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+    let s = `<defs><clipPath id="axm"><rect x="${L}" y="${T}" width="${pw}" height="${ph}"/></clipPath></defs>`;
+    // grid lines through the origin (xticks = yticks = [0]) and the tick labels
+    s += `<line x1="${X(0)}" y1="${T}" x2="${X(0)}" y2="${T + ph}" stroke="#b0b0b0" stroke-width="3"/>`;
+    s += `<line x1="${L}" y1="${Y(0)}" x2="${L + pw}" y2="${Y(0)}" stroke="#b0b0b0" stroke-width="3"/>`;
+    s += `<text x="${X(0)}" y="${T + ph + 36}" text-anchor="middle" font-size="30">0</text>`;
+    s += `<text x="${L - 14}" y="${Y(0) + 10}" text-anchor="end" font-size="30">0</text>`;
+    s += `<text x="${L + pw - 6}" y="${Y(0) - 11}" text-anchor="end" font-size="56">x</text>`;
+    s += `<text x="${L + 0.48 * pw}" y="${T + 42}" text-anchor="end" font-size="56">y</text>`;
+
+    s += '<g clip-path="url(#axm)">';
+    if (S.showXY) {
+      contour.levels.forEach((lv, k) => {
+        const sg = contour.segs[k]; if (!sg.length) return;
+        const t = contour.levels.length > 1 ? k / (contour.levels.length - 1) : 0;
+        let d = '';
+        for (let q = 0; q < sg.length; q += 4)
+          d += `M${X(sg[q]).toFixed(1)} ${Y(sg[q + 1]).toFixed(1)}L${X(sg[q + 2]).toFixed(1)} ${Y(sg[q + 3]).toFixed(1)}`;
+        s += `<path d="${d}" fill="none" stroke="${viridis(t)}" stroke-width="3" stroke-linecap="round"/>`;
+      });
+    }
+    for (let i = 0; i < S.tr.x.length; i++)
+      s += `<circle cx="${X(S.tr.x[i]).toFixed(1)}" cy="${Y(S.tr.y[i]).toFixed(1)}" r="10.5" fill="#000"/>`;
+    if (S.te.x.length) {
+      let d = '';
+      for (let i = 0; i < S.te.x.length; i++) {
+        const cx = X(S.te.x[i]).toFixed(1), cy = Y(S.te.y[i]).toFixed(1), a = 14;
+        d += `M${cx - a} ${cy}h${2 * a}M${cx} ${cy - a}v${2 * a}`;
+      }
+      s += `<path d="${d}" stroke="#ff0000" stroke-width="4.5" fill="none"/>`;
+    }
+    if (S.showF)
+      s += `<path d="${polyline(X, Y, XX, XX.map(trueF))}" fill="none" stroke="#ff00ff" stroke-width="8" stroke-linejoin="round"/>`;
+    if (S.showModel && S.meta) {
+      const f = curPred();
+      s += `<path d="${polyline(X, Y, XX, XX.map(f))}" fill="none" stroke="#0000ff" stroke-width="8" stroke-linejoin="round"/>`;
+    }
+    s += '</g>';
+    svgMain.innerHTML = s;
+  }
+
+  const f3 = v => Number.isNaN(v) ? 'nan' : v === Infinity ? 'inf' : v === -Infinity ? '\u2212inf' : v.toFixed(3).replace('-', '\u2212');
+  function drawReadout() {
+    if (!(S.showModel && S.meta)) { readout.innerHTML = ''; return; }
+    const i = S.meta.space.indexOf(S.param);
+    const tr = S.meta.train[i], te = S.meta.test[i], two = S.ntest > 0;
+    const names = ['MSE', 'MAE', 'MAPE', 'R2'];
+    let h = `<div class="ttl">${MODELS[S.model].label} = ${S.param}</div>`;
+    h += `<div class="g" style="grid-template-columns: auto auto${two ? ' auto' : ''}">`;
+    h += `<span class="h"></span><span class="h">train</span>${two ? '<span class="h">test</span>' : ''}`;
+    names.forEach((n, k) => { h += `<span>${n}</span><span>${f3(tr[k])}</span>${two ? `<span>${f3(te[k])}</span>` : ''}`; });
+    readout.innerHTML = h + '</div>';
+  }
+
+  function fmtTicks(t) {
+    const mx = Math.max(...t.map(Math.abs));
+    if (mx >= 1e6 || (mx > 0 && mx < 1e-4))
+      return t.map(v => v === 0 ? '0' : v.toExponential(1).replace('.0e', 'e').replace('e+', 'e').replace('-', '\u2212'));
+    const step = t.length > 1 ? Math.abs(t[1] - t[0]) : 1;
+    for (let d = 0; d <= 8; d++)
+      if (t.every(v => Math.abs(+v.toFixed(d) - v) < step * 1e-6)) return t.map(v => v.toFixed(d).replace('-', '\u2212'));
+    return t.map(String);
+  }
+  const mctx = document.createElement('canvas').getContext('2d');
+  const textW = (str, px) => { mctx.font = `${px}px ${FONT}`; return mctx.measureText(str).width; };
+
+  function drawSweep() {
+    const W = wrapSweep.clientWidth, H = wrapSweep.clientHeight;
+    if (!W || !H) return;
+    const L = 128, R = 40, T = 16, B = 112;
+    const pw = W - L - R, ph = H - T - B;
+    svgSweep.setAttribute('width', W); svgSweep.setAttribute('height', H); svgSweep.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+    const space = S.meta ? S.meta.space : range(0, 9);
+    const trL = S.meta ? S.meta.train.map(p => p[0]) : space.map(() => NaN);
+    const teL = S.meta ? S.meta.test.map(p => p[0]) : space.map(() => NaN);
+    const pmin = space[0], pmax = space[space.length - 1];
+    const xlo = pmin - 0.05 * (pmax - pmin), xhi = pmax + 0.05 * (pmax - pmin);
+    const fin = [...trL, ...teL].filter(isFinite);
+    let lo = fin.length ? Math.min(...fin) : 0, hi = fin.length ? Math.max(...fin) : 1;
+    if (fin.length) { const m = (hi - lo) * 0.05 || Math.abs(hi) * 0.05 || 0.05; lo -= m; hi += m; }
+    const X = p => L + (p - xlo) / (xhi - xlo) * pw;
+    const Y = v => T + (hi - v) / (hi - lo) * ph;
+
+    let s = `<defs><clipPath id="axs"><rect x="${L}" y="${T}" width="${pw}" height="${ph}"/></clipPath></defs>`;
+    const nb = clamp(Math.floor(ph / (2 * 34)), 2, 9);
+    const yt = maxNTicks(lo, hi, nb, [1, 2, 2.5, 5, 10], 2).filter(v => v >= lo - 1e-12 * Math.abs(hi) && v <= hi + 1e-12 * Math.abs(hi));
+    const ylab = fmtTicks(yt);
+    const dash = 'stroke="#b0b0b0" stroke-width="2.6" stroke-dasharray="2.6 6" stroke-linecap="round"';
+    yt.forEach((v, k) => {
+      s += `<line x1="${L}" y1="${Y(v)}" x2="${L + pw}" y2="${Y(v)}" ${dash}/>`;
+      s += `<text x="${L - 14}" y="${Y(v) + 11}" text-anchor="end" font-size="32">${ylab[k]}</text>`;
+    });
+    space.forEach(p => {
+      s += `<line x1="${X(p)}" y1="${T}" x2="${X(p)}" y2="${T + ph}" ${dash}/>`;
+      s += `<text x="${X(p)}" y="${T + ph + 40}" text-anchor="middle" font-size="32">${p}</text>`;
+    });
+    s += `<text x="${L + pw / 2}" y="${H - 14}" text-anchor="middle" font-size="40">${MODELS[S.model].label}</text>`;
+
+    s += '<g clip-path="url(#axs)">';
+    [[trL, '#0000ff'], [teL, '#ff0000']].forEach(([ys, col]) => {
+      const d = polyline(X, Y, space, ys);
+      s += `<path d="${d}" fill="none" stroke="${col}" stroke-width="4.5" stroke-linejoin="round"/>`;
+      space.forEach((p, k) => { if (isFinite(ys[k])) s += `<circle cx="${X(p).toFixed(1)}" cy="${Y(ys[k]).toFixed(1)}" r="9.5" fill="${col}"/>`; });
+    });
+    s += '</g>';
+
+    // legend: upper left as in the python, moved to the emptiest corner when curves run through it
+    const lf = 36, rowH = 46, pad = 16, line = 64, edge = 16;
+    const lw = pad + line + 14 + Math.max(textW('training MSE', lf), textW('test MSE', lf)) + pad, lh = 2 * rowH + 2 * 8;
+    const corners = [[L + edge, T + edge], [L + pw - edge - lw, T + edge], [L + edge, T + ph - edge - lh], [L + pw - edge - lw, T + ph - edge - lh]];
+    const pts = [];
+    [trL, teL].forEach(ys => {
+      for (let k = 0; k < space.length; k++) {
+        if (!isFinite(ys[k])) continue;
+        pts.push([X(space[k]), Y(ys[k])]);
+        if (k + 1 < space.length && isFinite(ys[k + 1]))
+          for (let u = 1; u < 12; u++) pts.push([X(space[k]) + (X(space[k + 1]) - X(space[k])) * u / 12, Y(ys[k]) + (Y(ys[k + 1]) - Y(ys[k])) * u / 12]);
+      }
+    });
+    const hits = c => pts.reduce((n, q) => n + (q[0] > c[0] - 12 && q[0] < c[0] + lw + 12 && q[1] > c[1] - 12 && q[1] < c[1] + lh + 12 ? 1 : 0), 0);
+    let [lx, ly] = corners[0], best = hits(corners[0]);
+    for (let k = 1; k < 4 && best > 0; k++) { const h = hits(corners[k]); if (h < best) { best = h; [lx, ly] = corners[k]; } }
+    s += `<rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="8" fill="#fff" fill-opacity="0.85" stroke="#cccccc" stroke-width="1.5"/>`;
+    [['training MSE', '#0000ff'], ['test MSE', '#ff0000']].forEach(([name, col], k) => {
+      const cy = ly + 8 + rowH * k + rowH / 2;
+      s += `<line x1="${lx + pad}" y1="${cy}" x2="${lx + pad + line}" y2="${cy}" stroke="${col}" stroke-width="4.5"/>`;
+      s += `<circle cx="${lx + pad + line / 2}" cy="${cy}" r="9.5" fill="${col}"/>`;
+      s += `<text x="${lx + pad + line + 14}" y="${cy + 12}" font-size="${lf}">${name}</text>`;
+    });
+    svgSweep.innerHTML = s;
+  }
+
+  function draw() { drawMain(); drawReadout(); drawSweep(); }
+
+  // -------------------------------------------------------------------- controls
+  const eSX = $('eSX'), eSE = $('eSE'), eNtr = $('eNtr'), eNte = $('eNte');
+  const sel = $('selModel'), slider = $('param'), plabel = $('pLabel');
+  const f2 = v => v.toFixed(2);
+
+  function resampleTrain() { S.tr = sampleData(S.ntrain); build(); draw(); }
+  function resampleTest()  { S.te = sampleData(S.ntest); updateTest(); draw(); }
+  function resampleBoth()  { S.tr = sampleData(S.ntrain); S.te = sampleData(S.ntest); build(); draw(); }
+
+  function syncParamUI() {
+    const M = MODELS[S.model], sp = M.space;
+    slider.min = sp[0]; slider.max = sp[sp.length - 1]; slider.value = S.param;
+    plabel.textContent = `${M.label} = ${S.param}`;
+    sel.value = S.model;
+  }
+
+  // Like the python callbacks, entries act as soon as they hold a valid number; unreadable text is ignored.
+  function numEntry(el, parse, apply, show) {
+    el.addEventListener('input', () => {
+      const v = parse(el.value.trim());
+      el.classList.toggle('bad', v === null);
+      if (v !== null) apply(v);
+    });
+    el.addEventListener('change', () => { el.classList.remove('bad'); el.value = show(); });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') el.blur(); });
+  }
+  const pFloat = t => /^[-+]?(\d+\.?\d*|\.\d+)$/.test(t) && Number(t) > 0 && Number(t) <= 50 ? Number(t) : null;
+  const pInt = t => /^\d+$/.test(t) && Number(t) <= 5000 ? Number(t) : null;
+  numEntry(eSX, pFloat, v => { S.sdX = v; buildContour(); resampleBoth(); }, () => f2(S.sdX));
+  numEntry(eSE, pFloat, v => { S.sdE = v; buildContour(); resampleBoth(); }, () => f2(S.sdE));
+  numEntry(eNtr, pInt, v => { S.ntrain = v; resampleTrain(); }, () => String(S.ntrain));
+  numEntry(eNte, pInt, v => { S.ntest = v; resampleTest(); }, () => String(S.ntest));
+
+  $('bTr').addEventListener('click', resampleTrain);
+  $('bTe').addEventListener('click', resampleTest);
+  $('cXY').addEventListener('change', e => { S.showXY = e.target.checked; draw(); });
+  $('cF').addEventListener('change', e => { S.showF = e.target.checked; draw(); });
+  $('cModel').addEventListener('change', e => { S.showModel = e.target.checked; draw(); });
+  $('cSweep').addEventListener('change', e => { S.showSweep = e.target.checked; wrapSweep.classList.toggle('off', !S.showSweep); draw(); });
+  sel.addEventListener('change', () => {
+    S.model = sel.value; S.param = MODELS[S.model].space[0];    // first value of the new parameter range, as in the python
+    syncParamUI(); build(); draw();
+  });
+  slider.addEventListener('input', () => {
+    S.param = Number(slider.value);
+    plabel.textContent = `${MODELS[S.model].label} = ${S.param}`;
+    draw();
+  });
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  //   ?seed=7      -> reproducible samples
+  //   start-up state: ?ntrain=30&ntest=100&model=knn&param=3&show=xy,f,model,sweep&sdx=2&sde=0.3
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  new ResizeObserver(draw).observe(wrapMain);
+  new ResizeObserver(draw).observe(wrapSweep);
+
+  // start-up state from the URL
+  const sdx = pFloat(params.get('sdx') || ''), sde = pFloat(params.get('sde') || '');
+  if (sdx) S.sdX = sdx;
+  if (sde) S.sdE = sde;
+  const ntr = pInt(params.get('ntrain') || ''), nte = pInt(params.get('ntest') || '');
+  if (ntr !== null) S.ntrain = ntr;
+  if (nte !== null) S.ntest = nte;
+  const mp = (params.get('model') || '').toLowerCase();
+  if (ALIAS[mp]) S.model = ALIAS[mp]; else if (MODELS[params.get('model')]) S.model = params.get('model');
+  S.param = MODELS[S.model].space[0];
+  const pp = parseInt(params.get('param'), 10);
+  if (MODELS[S.model].space.includes(pp)) S.param = pp; else if (S.model === 'K-bins' || S.model === 'KNN') S.param = 2;
+  const show = new Set((params.get('show') || '').toLowerCase().split(','));
+  S.showXY = show.has('xy'); S.showF = show.has('f'); S.showModel = show.has('model'); S.showSweep = show.has('sweep');
+  $('cXY').checked = S.showXY; $('cF').checked = S.showF; $('cModel').checked = S.showModel; $('cSweep').checked = S.showSweep;
+  wrapSweep.classList.toggle('off', !S.showSweep);
+  eSX.value = f2(S.sdX); eSE.value = f2(S.sdE); eNtr.value = S.ntrain; eNte.value = S.ntest;
+
+  // exposed for testing
+  window.sup = { S, MODELS, OPTS, build, draw, get contour() { return contour; }, resampleTrain, resampleBoth };
+
+  S.tr = sampleData(S.ntrain); S.te = sampleData(S.ntest);
+  buildContour();
+  build();
+  syncParamUI();
+  fit();
+  draw();
+})();
+</script>
+</body>
+</html>
