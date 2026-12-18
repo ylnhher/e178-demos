@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaussian Mixture demo (2D)</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --accent: #1f77b4;
+    --thumb: #2b2f36;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+  .body { flex: 1 1 0; min-height: 0; display: flex; gap: 20px; }
+
+  /* ---------- plot ---------- */
+  .plot { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .plot svg { position: absolute; left: 0; top: 0; display: block; }
+
+  /* ---------- right-hand column ---------- */
+  .side { flex: none; width: 800px; display: flex; flex-direction: column; gap: 20px; min-height: 0; }
+  .narrow .side { width: 440px; }
+  .readout {
+    padding: 26px 40px 30px;
+    font-size: 60px; line-height: 1.26;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .narrow .readout { padding: 16px 26px 20px; font-size: 40px; }
+  .panel { padding: 16px 36px 32px; display: flex; flex-direction: column; gap: 26px; min-width: 0; }
+  .narrow .panel { padding: 12px 22px 20px; gap: 16px; }
+  .panel h2 {
+    margin: 0; font-size: 24px; font-weight: 600; color: var(--muted);
+    letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; min-height: 40px; display: flex; align-items: center;
+  }
+  .chk { display: flex; align-items: center; gap: 14px; font-size: 34px; cursor: pointer; user-select: none; white-space: nowrap; }
+  .chk input { width: 32px; height: 32px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
+  .row { display: flex; align-items: center; gap: 18px; }
+  .btn {
+    font: inherit; font-size: 34px;
+    padding: 16px 30px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s, opacity 0.12s;
+  }
+  .btn:hover:not(:disabled) { background: #f1f5f9; }
+  .btn:active:not(:disabled) { background: #e3ebf4; }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .btn:disabled { opacity: 0.35; cursor: default; }
+  .steps .btn { flex: 1 1 0; padding: 18px 10px; }
+  .ent { display: flex; align-items: center; gap: 18px; font-size: 34px; white-space: nowrap; }
+  .ent input {
+    font: inherit; font-size: 30px;
+    width: 150px; min-width: 0;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .ent input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .ent input.bad { border-color: #d0342c; background: #fff4f3; }
+  .grow { flex: 1; }
+  .narrow .chk, .narrow .ent { font-size: 30px; }
+  .narrow .btn { font-size: 27px; padding: 12px 18px; }
+  .narrow .steps { gap: 12px; }
+  .narrow .steps .btn { padding: 12px 6px; }
+  .narrow .ent input { width: 120px; font-size: 27px; }
+
+  .vlabel { font-size: 34px; font-variant-numeric: tabular-nums; margin-bottom: 4px; transition: opacity 0.12s; }
+  .narrow .vlabel { font-size: 30px; }
+  .vlabel.off, input[type="range"]:disabled { opacity: 0.35; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 40px; margin: 0; background: transparent;
+  }
+  input[type="range"]:disabled { pointer-events: none; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 34px; height: 34px; margin-top: -12px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>Gaussian Mixture demo</h1>
+
+  <div class="body">
+    <section class="card plot" id="wrap">
+      <svg id="plot" role="img" aria-label="Two-dimensional data points coloured by their responsibilities, with the mean and the 1, 2 and 3 standard deviation ellipse of each mixture component"></svg>
+    </section>
+
+    <aside class="side">
+      <div class="card readout" id="readout" aria-live="polite"></div>
+
+      <div class="card panel">
+        <h2>Data</h2>
+        <div class="row">
+          <label class="ent">std dev <input id="eStd" spellcheck="false" autocomplete="off" inputmode="decimal"></label>
+          <span class="grow"></span>
+          <button class="btn" id="bReset">Reset</button>
+        </div>
+      </div>
+
+      <div class="card panel">
+        <h2>EM algorithm</h2>
+        <label class="chk"><input type="checkbox" id="cFix"> Fix variance</label>
+        <div>
+          <div class="vlabel off" id="vLabel"></div>
+          <input type="range" id="vSlider" min="5" max="1000" step="1" value="400" disabled aria-label="Fixed variance">
+        </div>
+        <div class="row steps">
+          <button class="btn" id="bE">E step</button>
+          <button class="btn" id="bM">M step</button>
+          <button class="btn" id="bEM">EM step</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // ---------------------------------------------------------------- RNG
+  // Mersenne Twister (MT19937) + numpy's legacy Gaussian + shuffle, so the sample stream is
+  // numpy's: np.random.seed(s); then sklearn make_blobs (normal per cluster, then shuffle).
+  function makeRNG(seed) {
+    const mt = new Uint32Array(624);
+    let mti = 624, hasGauss = false, gauss = 0;
+    mt[0] = seed >>> 0;
+    for (let i = 1; i < 624; i++) mt[i] = (Math.imul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+    function next32() {
+      if (mti >= 624) {
+        let kk = 0, y;
+        for (; kk < 624 - 397; kk++) {
+          y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+          mt[kk] = mt[kk + 397] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        }
+        for (; kk < 623; kk++) {
+          y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+          mt[kk] = mt[kk + (397 - 624)] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        }
+        y = (mt[623] & 0x80000000) | (mt[0] & 0x7fffffff);
+        mt[623] = mt[396] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        mti = 0;
+      }
+      let y = mt[mti++];
+      y ^= (y >>> 11);
+      y ^= (y << 7) & 0x9d2c5680;
+      y ^= (y << 15) & 0xefc60000;
+      y ^= (y >>> 18);
+      return y >>> 0;
+    }
+    const double = () => ((next32() >>> 5) * 67108864 + (next32() >>> 6)) / 9007199254740992;
+    function normal() {                      // numpy legacy_gauss (polar Box-Muller, two per pair)
+      if (hasGauss) { hasGauss = false; return gauss; }
+      let x1, x2, r2;
+      do { x1 = 2 * double() - 1; x2 = 2 * double() - 1; r2 = x1 * x1 + x2 * x2; } while (r2 >= 1 || r2 === 0);
+      const f = Math.sqrt(-2 * Math.log(r2) / r2);
+      gauss = f * x1; hasGauss = true;
+      return f * x2;
+    }
+    function interval(max) {                 // numpy random_interval (masked rejection)
+      if (max === 0) return 0;
+      let mask = max;
+      mask |= mask >>> 1; mask |= mask >>> 2; mask |= mask >>> 4; mask |= mask >>> 8; mask |= mask >>> 16;
+      let v;
+      while ((v = (next32() & mask) >>> 0) > max);
+      return v;
+    }
+    function shuffle(a) {                    // RandomState.shuffle on a 1-D array
+      for (let i = a.length - 1; i > 0; i--) { const j = interval(i); const t = a[i]; a[i] = a[j]; a[j] = t; }
+      return a;
+    }
+    return { normal, shuffle, next32, double };
+  }
+
+  // ----------------------------------------------------- data (sklearn make_blobs + scipy uniform)
+  const N = 100, K = 3;
+  // make_blobs(n_samples=100, centers=3, n_features=2, cluster_std=std): centers ~ U(-10,10), then normal per
+  // cluster (34,33,33 points), then a shuffle of the row order -- all from numpy's global stream.
+  function makeBlobs(rng, std) {
+    const C = [];
+    for (let k = 0; k < K; k++) C.push([-10 + 20 * rng.double(), -10 + 20 * rng.double()]);
+    const sizes = [34, 33, 33], X = [];
+    for (let k = 0; k < K; k++)
+      for (let j = 0; j < sizes[k]; j++) { const a = C[k][0] + std * rng.normal(); X.push([a, C[k][1] + std * rng.normal()]); }
+    const idx = X.map((_, i) => i);
+    rng.shuffle(idx);
+    return idx.map(i => X[i]);
+  }
+  // initialize_data(): data, then Mu[:,0] and Mu[:,1] ~ stats.uniform(min, max-min).rvs(K) (two separate calls)
+  function initialData(rng, std) {
+    const Y = makeBlobs(rng, std);
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    for (const [x, y] of Y) { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }
+    const Mu = Array.from({ length: K }, () => [0, 0]);
+    for (let k = 0; k < K; k++) Mu[k][0] = rng.double() * (xmax - xmin) + xmin;
+    for (let k = 0; k < K; k++) Mu[k][1] = rng.double() * (ymax - ymin) + ymin;
+    return {
+      Y, Mu,
+      Pi: [1 / 3, 1 / 3, 1 / 3],
+      Sig: [[1, 0, 1], [1, 0, 1], [1, 0, 1]],          // [s00, s01, s11] per component
+      gamma: null, gauss: null,
+    };
+  }
+
+  // ------------------------------------------------------------------- EM
+  // Covariances are stored as [s00, s01, s11]. `fixed` is null, or the fixed variance v (covariance = v * I).
+  const covOf = (st, k, fixed) => fixed === null ? st.Sig[k] : [fixed, 0, fixed];
+
+  function evalGauss(st, fixed) {                        // eval_gauss(): N x K array of component densities
+    const g = Array.from({ length: N }, () => new Array(K));
+    for (let k = 0; k < K; k++) {
+      const [a, b, d] = covOf(st, k, fixed);
+      const det = a * d - b * b;
+      const i00 = d / det, i01 = -b / det, i11 = a / det;
+      const den = 2 * Math.PI * Math.sqrt(Math.abs(det));
+      const mu = st.Mu[k];
+      for (let i = 0; i < N; i++) {
+        const u = st.Y[i][0] - mu[0], v = st.Y[i][1] - mu[1];
+        const t0 = u * i00 + v * i01, t1 = u * i01 + v * i11;
+        g[i][k] = Math.exp(-0.5 * (t0 * u + t1 * v)) / den;
+      }
+    }
+    return g;
+  }
+  function stepE(st, fixed) {
+    st.gauss = evalGauss(st, fixed);
+    st.gamma = st.gauss.map(row => {
+      const pg = row.map((v, k) => st.Pi[k] * v);
+      const den = pg[0] + pg[1] + pg[2];
+      return pg.map(v => v / den);
+    });
+  }
+  function stepM(st, fixed) {                            // requires st.gamma
+    const Pi = [], Mu = [], Sig = [];
+    for (let k = 0; k < K; k++) {
+      let Nk = 0, m0 = 0, m1 = 0;
+      for (let i = 0; i < N; i++) { const g = st.gamma[i][k]; Nk += g; m0 += st.Y[i][0] * g; m1 += st.Y[i][1] * g; }
+      Pi.push(Nk / N);
+      const mu = [m0 / Nk, m1 / Nk];
+      Mu.push(mu);
+      if (fixed !== null) Sig.push([fixed, 0, fixed]);
+      else {
+        let s00 = 0, s01 = 0, s11 = 0;                   // (the python started from np.empty -- uninitialised memory)
+        for (let i = 0; i < N; i++) {
+          const g = st.gamma[i][k], v0 = st.Y[i][0] - mu[0], v1 = st.Y[i][1] - mu[1];
+          s00 += g * v0 * v0; s01 += g * v0 * v1; s11 += g * v1 * v1;
+        }
+        Sig.push([s00 / Nk, s01 / Nk, s11 / Nk]);
+      }
+    }
+    st.Pi = Pi; st.Mu = Mu; st.Sig = Sig;
+  }
+  // log-likelihood of the current parameters
+  function logLikeOf(st, fixed, gauss) {
+    gauss = gauss || evalGauss(st, fixed);
+    let s = 0;
+    for (let i = 0; i < N; i++) s += Math.log(st.Pi[0] * gauss[i][0] + st.Pi[1] * gauss[i][1] + st.Pi[2] * gauss[i][2]);
+    return s;
+  }
+
+  // get_ellipse_data(): axes lengths of the nstd-ellipse and its angle (degrees) -- closed form for a 2x2 matrix
+  function ellipseData(cov, nstd) {
+    const [a, b, d] = cov;
+    const mean = (a + d) / 2, r = Math.hypot((a - d) / 2, b);
+    const l1 = mean + r, l2 = mean - r;
+    return {
+      width: 2 * nstd * Math.sqrt(Math.max(l1, 0)),
+      height: 2 * nstd * Math.sqrt(Math.max(l2, 0)),
+      theta: r > 0 ? 0.5 * Math.atan2(2 * b, a - d) * 180 / Math.PI : 0,
+      ok: isFinite(l1) && isFinite(l2),
+    };
+  }
+
+  // ------------------------------------------------------------- options
+  // URL options
+  //   ?seed=4343 | random   RNG seed (default 4343 as in the python; data follow numpy's stream).
+  //                         The python's other seeds: 234 (good), 5646 (2 clusters), 12 (slow convergence)
+  //   ?skip=1               discard this many initial data sets first (if your app sampled more than once at start-up)
+  //   ?legacy=1             log-likelihood read-out as in the python (see logLike())
+  const seedP = params.get('seed');
+  const SEED = seedP === 'random' ? Math.floor(Math.random() * 4294967296)
+             : (/^\d+$/.test(seedP || '') ? Number(seedP) % 4294967296 : 4343);
+  const LEGACY = params.get('legacy') === '1';
+  const SKIP = Math.max(0, parseInt(params.get('skip'), 10) || 0);
+  const rng = makeRNG(SEED);
+
+  const COL = ['#ff0000', '#008000', '#0000ff'];          // matplotlib 'red', 'green', 'blue'
+  const NSTD = [1, 2, 3];
+  const f2 = v => Number.isNaN(v) ? 'nan' : (v === Infinity ? 'inf' : v === -Infinity ? '-inf' : v.toFixed(2)).replace('-', '\u2212');
+
+  // ----------------------------------------------------------------- state
+  const S = {
+    std: 1.3,                  // entry value, used by the next Reset
+    fixed: false, v: 4,        // "Fix variance" and the variance it fixes
+    st: null,                  // data + model (see initialData())
+    counter: 0,
+    llPy: -Infinity,           // the python's log-likelihood read-out (only used with ?legacy=1)
+    lim: null,                 // axis limits
+  };
+  const fixedVal = () => S.fixed ? S.v : null;
+
+  // Axis limits as in initialize_fig(): a square data range, plus a little padding so that points on the
+  // edge are not cut in half. (Ellipses are clipped at the edge of the plot card, not at the data range.)
+  function computeLimits() {
+    let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+    for (const [x, y] of S.st.Y) { xmin = Math.min(xmin, x); xmax = Math.max(xmax, x); ymin = Math.min(ymin, y); ymax = Math.max(ymax, y); }
+    const dx = xmax - xmin, dy = ymax - ymin, d = Math.max(dx, dy), a = 1.1, pad = 0.035 * d;
+    S.lim = {
+      x0: xmin - a * (d - dx) / 2 - pad, x1: xmax + a * (d - dx) / 2 + pad,
+      y0: ymin - a * (d - dy) / 2 - pad, y1: ymax + a * (d - dy) / 2 + pad,
+    };
+  }
+
+  function newData() {
+    S.st = initialData(rng, S.std);
+    S.counter = 0;
+    S.llPy = -Infinity;
+    computeLimits();
+  }
+
+  // ------------------------------------------------------------------- EM
+  function doE()  { stepE(S.st, fixedVal()); S.counter++; }
+  function doM()  {
+    if (!S.st.gamma) return;                                  // needs responsibilities from an E step
+    stepM(S.st, fixedVal());
+    S.llPy = logLikeOf(S.st, fixedVal(), S.st.gauss);         // python: new pi with the densities of the E step
+    S.counter++;
+  }
+  function doEM() { doE(); doM(); }
+  // "Fix variance" / variance slider: the python re-runs the E step and recomputes the log-likelihood
+  function refit() { stepE(S.st, fixedVal()); S.llPy = logLikeOf(S.st, fixedVal(), S.st.gauss); }
+
+  // Default: the log-likelihood of the current parameters. ?legacy=1 shows what the python shows: -inf until
+  // the first M step, then sum(log(sum(pi_new * gauss_old))) -- the densities are those of the last E step,
+  // so right after an M step it is not the likelihood of the new parameters.
+  const logLike = () => LEGACY ? S.llPy : logLikeOf(S.st, fixedVal());
+
+  // ----------------------------------------------------------------- draw
+  const wrap = $('wrap'), svg = $('plot'), readout = $('readout');
+
+  function draw() {
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    if (!W || !H || !S.st) return;
+    const { x0, x1, y0, y1 } = S.lim, m = 0;
+    const sc = Math.min((W - 2 * m) / (x1 - x0), (H - 2 * m) / (y1 - y0));        // equal aspect
+    const pw = sc * (x1 - x0), ph = sc * (y1 - y0), L = (W - pw) / 2, T = (H - ph) / 2;
+    const X = x => L + (x - x0) * sc, Y = y => T + (y1 - y) * sc;
+    svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+    const st = S.st, fx = fixedVal();
+    let s = `<defs><clipPath id="ax"><rect x="0" y="0" width="${W}" height="${H}"/></clipPath></defs><g clip-path="url(#ax)">`;
+
+    // covariance ellipses (nstd = 1, 2, 3)
+    for (let k = 0; k < K; k++) {
+      if (!st.Mu[k].every(isFinite)) continue;
+      const cov = covOf(st, k, fx);
+      const cx = X(st.Mu[k][0]).toFixed(1), cy = Y(st.Mu[k][1]).toFixed(1);
+      for (const n of NSTD) {
+        const e = ellipseData(cov, n);
+        if (!e.ok) continue;
+        s += `<ellipse cx="${cx}" cy="${cy}" rx="${(sc * e.width / 2).toFixed(2)}" ry="${(sc * e.height / 2).toFixed(2)}" ` +
+             `transform="rotate(${(-e.theta).toFixed(3)} ${cx} ${cy})" fill="none" stroke="${COL[k]}" stroke-width="4.5"/>`;
+      }
+    }
+    // data, coloured by the responsibilities (r, g, b) = (gamma_0, gamma_1, gamma_2) like the python
+    for (let i = 0; i < N; i++) {
+      let fill = '#000';
+      if (st.gamma) {
+        const c = st.gamma[i].map(v => Number.isFinite(v) ? Math.round(255 * Math.min(1, Math.max(0, v))) : 0);
+        fill = `rgb(${c[0]},${c[1]},${c[2]})`;
+      }
+      s += `<circle cx="${X(st.Y[i][0]).toFixed(1)}" cy="${Y(st.Y[i][1]).toFixed(1)}" r="9" fill="${fill}"/>`;
+    }
+    // component means: matplotlib's '*' marker (5-point star, inner radius 0.382), markersize 30
+    const R = 27, r = R * 0.381966;
+    for (let k = 0; k < K; k++) {
+      if (!st.Mu[k].every(isFinite)) continue;
+      const cx = X(st.Mu[k][0]), cy = Y(st.Mu[k][1]);
+      let pts = '';
+      for (let j = 0; j < 10; j++) {
+        const a = Math.PI / 2 + j * Math.PI / 5, rad = j % 2 ? r : R;
+        pts += `${(cx + rad * Math.cos(a)).toFixed(1)},${(cy - rad * Math.sin(a)).toFixed(1)} `;
+      }
+      s += `<polygon points="${pts}" fill="${COL[k]}" stroke="${COL[k]}" stroke-width="2.5" stroke-linejoin="miter"/>`;
+    }
+    svg.innerHTML = s + '</g>';
+    drawReadout();
+  }
+
+  function drawReadout() {
+    readout.innerHTML = `<div>steps: ${S.counter}</div><div>loglike: ${f2(logLike())}</div>`;
+  }
+
+  function syncUI() {
+    $('bM').disabled = !S.st.gamma;
+    $('vLabel').textContent = `variance = ${S.v.toFixed(2)}`;
+    $('vLabel').classList.toggle('off', !S.fixed);
+    $('vSlider').disabled = !S.fixed;
+    draw();
+  }
+
+  // --------------------------------------------------------------- events
+  const eStd = $('eStd');
+  const parseStd = t => /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t) && Number(t) > 0 && Number(t) <= 100 ? Number(t) : null;
+  eStd.addEventListener('input', () => eStd.classList.toggle('bad', parseStd(eStd.value.trim()) === null));
+  // Like the python: the entry is read when Reset is pressed; an unreadable entry keeps the old value.
+  function reset() {
+    const v = parseStd(eStd.value.trim());
+    if (v !== null) S.std = v;
+    eStd.value = String(S.std);
+    eStd.classList.remove('bad');
+    newData();
+    syncUI();
+  }
+  $('bReset').addEventListener('click', reset);
+  eStd.addEventListener('keydown', e => { if (e.key === 'Enter') reset(); });
+  $('bE').addEventListener('click', () => { doE(); syncUI(); });
+  $('bM').addEventListener('click', () => { doM(); syncUI(); });
+  $('bEM').addEventListener('click', () => { doEM(); syncUI(); });
+  $('cFix').addEventListener('change', e => { S.fixed = e.target.checked; S.v = Number($('vSlider').value) / 100; refit(); syncUI(); });
+  $('vSlider').addEventListener('input', e => { S.v = Number(e.target.value) / 100; refit(); syncUI(); });
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  new ResizeObserver(draw).observe(wrap);
+
+  // exposed for testing
+  window.gmm2 = { S, doE, doM, doEM, reset, refit, draw, logLike, LEGACY, SEED, rng };
+
+  for (let i = 0; i < SKIP; i++) initialData(rng, S.std);
+  newData();
+  eStd.value = String(S.std);
+  fit();
+  syncUI();
+})();
+</script>
+</body>
+</html>
