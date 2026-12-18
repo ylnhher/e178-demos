@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K-means demo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --accent: #1f77b4;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+  .body { flex: 1 1 0; min-height: 0; display: flex; gap: 20px; }
+
+  /* ---------- plot ---------- */
+  .plot { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .plot svg { position: absolute; left: 0; top: 0; display: block; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  .plot svg.dragging { cursor: grabbing; }
+  .final {
+    position: absolute; transform: translate(-50%, -50%);
+    padding: 10px 22px 12px;
+    background: rgba(255, 0, 255, 0.8);
+    font-size: 68px; line-height: 1.2; text-align: center; white-space: nowrap;
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- right-hand column ---------- */
+  .side { flex: none; width: 800px; display: flex; flex-direction: column; gap: 20px; min-height: 0; }
+  .narrow .side { width: 440px; }
+  .readout {
+    padding: 26px 40px 30px;
+    font-size: 60px; line-height: 1.26;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .narrow .readout { padding: 16px 26px 20px; font-size: 40px; }
+  .panel { padding: 28px 36px 30px; display: flex; gap: 20px; min-width: 0; }
+  .narrow .panel { padding: 20px 22px 22px; gap: 14px; }
+  .btn {
+    font: inherit; font-size: 40px;
+    padding: 20px 30px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s, opacity 0.12s;
+  }
+  .btn.main { flex: 1 1 0; }
+  .btn:hover:not(:disabled) { background: #f1f5f9; }
+  .btn:active:not(:disabled) { background: #e3ebf4; }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .btn:disabled { opacity: 0.35; cursor: default; }
+  .narrow .btn { font-size: 32px; padding: 16px 20px; }
+  .narrow .final { font-size: 46px; padding: 8px 16px 10px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>K-means demo</h1>
+
+  <div class="body">
+    <section class="card plot" id="wrap">
+      <svg id="plot" role="img" aria-label="45 data points in the plane with three draggable black squares, the cluster centroids"></svg>
+      <div class="final" id="final" hidden></div>
+    </section>
+
+    <aside class="side">
+      <div class="card readout" id="readout" aria-live="polite"></div>
+      <div class="card panel">
+        <button class="btn main" id="bAssign">Assign</button>
+        <button class="btn" id="bReset">Reset</button>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // ---------------------------------------------------------------- RNG
+  // Mersenne Twister (MT19937) + numpy's legacy Gaussian + shuffle, so the sample stream is
+  // numpy's: np.random.seed(s); then sklearn make_blobs (normal per cluster, then shuffle).
+  function makeRNG(seed) {
+    const mt = new Uint32Array(624);
+    let mti = 624, hasGauss = false, gauss = 0;
+    mt[0] = seed >>> 0;
+    for (let i = 1; i < 624; i++) mt[i] = (Math.imul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+    function next32() {
+      if (mti >= 624) {
+        let kk = 0, y;
+        for (; kk < 624 - 397; kk++) {
+          y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+          mt[kk] = mt[kk + 397] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        }
+        for (; kk < 623; kk++) {
+          y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+          mt[kk] = mt[kk + (397 - 624)] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        }
+        y = (mt[623] & 0x80000000) | (mt[0] & 0x7fffffff);
+        mt[623] = mt[396] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        mti = 0;
+      }
+      let y = mt[mti++];
+      y ^= (y >>> 11);
+      y ^= (y << 7) & 0x9d2c5680;
+      y ^= (y << 15) & 0xefc60000;
+      y ^= (y >>> 18);
+      return y >>> 0;
+    }
+    const double = () => ((next32() >>> 5) * 67108864 + (next32() >>> 6)) / 9007199254740992;
+    function normal() {                      // numpy legacy_gauss (polar Box-Muller, two per pair)
+      if (hasGauss) { hasGauss = false; return gauss; }
+      let x1, x2, r2;
+      do { x1 = 2 * double() - 1; x2 = 2 * double() - 1; r2 = x1 * x1 + x2 * x2; } while (r2 >= 1 || r2 === 0);
+      const f = Math.sqrt(-2 * Math.log(r2) / r2);
+      gauss = f * x1; hasGauss = true;
+      return f * x2;
+    }
+    function interval(max) {                 // numpy random_interval (masked rejection)
+      if (max === 0) return 0;
+      let mask = max;
+      mask |= mask >>> 1; mask |= mask >>> 2; mask |= mask >>> 4; mask |= mask >>> 8; mask |= mask >>> 16;
+      let v;
+      while ((v = (next32() & mask) >>> 0) > max);
+      return v;
+    }
+    function shuffle(a) {                    // RandomState.shuffle on a 1-D array
+      for (let i = a.length - 1; i > 0; i--) { const j = interval(i); const t = a[i]; a[i] = a[j]; a[j] = t; }
+      return a;
+    }
+    return { normal, shuffle, next32 };
+  }
+
+  // ------------------------------------------------------------ data
+  // stats.multivariate_normal(mean, cov, seed=s).rvs(size=15): RandomState(s).multivariate_normal(), i.e.
+  // x = z . (sqrt(S) V) + mean with z standard normal (legacy Gaussians, row by row) and (U, S, V) = svd(cov).
+  // For these diagonal covariances numpy's svd returns S = [big, small] and V = the swap matrix, so the
+  // first normal of each pair drives y and the second drives x.
+  const MVN = [
+    { seed: 0, mean: [30, 30], A: [[0, Math.sqrt(100)], [Math.sqrt(40), 0]] },     // cov [[40, 0], [0, 100]]
+    { seed: 1, mean: [70, 70], A: [[0, Math.sqrt(50)],  [Math.sqrt(45), 0]] },     // cov [[45, 0], [0, 50]]
+    { seed: 2, mean: [30, 70], A: [[0, Math.sqrt(50)],  [Math.sqrt(45), 0]] },
+  ];
+  function makeData(rs) {
+    const pts = [];
+    for (const g of MVN) {
+      const rng = makeRNG(rs + g.seed);
+      for (let i = 0; i < 15; i++) {
+        const z0 = rng.normal(), z1 = rng.normal();
+        pts.push([z0 * g.A[0][0] + z1 * g.A[1][0] + g.mean[0], z0 * g.A[0][1] + z1 * g.A[1][1] + g.mean[1]]);
+      }
+    }
+    return pts;
+  }
+  const INIT_CENTROIDS = [[18, 46], [45, 76], [76, 41]];
+
+  // ------------------------------------------------------------- game state
+  const nearest = (cent, p) => {                       // argmin of squared distance, first minimum wins
+    let best = 0, bd = Infinity;
+    for (let k = 0; k < cent.length; k++) {
+      const d = (cent[k][0] - p[0]) ** 2 + (cent[k][1] - p[1]) ** 2;
+      if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+  };
+  const assignAll = g => g.data.map(p => nearest(g.cent, p));
+  function newGame(rs) {
+    const g = { rs, data: makeData(rs), cent: INIT_CENTROIDS.map(c => c.slice()),
+                prev: null, iters: 0, concluded: false, finalJ: null, shown: false };
+    g.assignment = assignAll(g);                       // initialize_data() assigns once
+    return g;
+  }
+  // compute_cost(): sum of squared distances to the assigned centroid (an empty cluster counts 0;
+  // the python's sum(sum(empty)) raises a TypeError there)
+  function cost(g) {
+    let J = 0;
+    for (let i = 0; i < g.data.length; i++) {
+      const c = g.cent[g.assignment[i]];
+      J += (g.data[i][0] - c[0]) ** 2 + (g.data[i][1] - c[1]) ** 2;
+    }
+    return J;
+  }
+  // assign(): re-assign every point; the same assignment twice in a row ends the game.
+  // (prev starts as an array of a different shape in the python, so the first press always counts.)
+  function doAssign(g) {
+    if (g.concluded) return;
+    g.assignment = assignAll(g);
+    if (g.prev && g.prev.every((a, i) => a === g.assignment[i])) { g.concluded = true; g.finalJ = cost(g); return; }
+    g.prev = g.assignment;
+    g.iters++;
+    g.shown = true;
+  }
+  // on_motion(): the python stores the pointer position in an INTEGER array, which truncates it
+  const moveCentroid = (g, k, x, y, snap) => { g.cent[k] = snap ? [Math.trunc(x), Math.trunc(y)] : [x, y]; g.shown = true; };
+
+  // ------------------------------------------------------------- options
+  // URL options
+  //   ?rs=3242    seed of the three data clusters (the python's `rs`)
+  //   ?snap=1     centroids are truncated to whole numbers while dragging, as in the python
+  //               (it stores the mouse position in an integer array)
+  const RS = /^\d+$/.test(params.get('rs') || '') ? Number(params.get('rs')) % 4294967291 : 3242;
+  const SNAP = params.get('snap') === '1';
+
+  const DOT_COL = ['#ff0000', '#00ff00', '#0000ff'];     // the python's [1,0,0], [0,1,0], [0,0,1]
+  let G = newGame(RS);
+  let drag = null;                                        // index of the centroid being dragged
+
+  // ----------------------------------------------------------------- draw
+  const wrap = $('wrap'), svg = $('plot'), readout = $('readout'), banner = $('final');
+  let geo = null;
+
+  function draw() {
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    if (!W || !H) return;
+    const m = 24, side = Math.min(W, H) - 2 * m, L = (W - side) / 2, T = (H - side) / 2;
+    geo = { W, H, L, T, side };
+    const X = x => L + x / 100 * side, Y = y => T + (100 - y) / 100 * side;
+    svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+    let s = '';
+    // grid (ticks every 20) and the frame
+    for (let v = 20; v < 100; v += 20) {
+      s += `<line x1="${X(v)}" y1="${T}" x2="${X(v)}" y2="${T + side}" stroke="#b0b0b0" stroke-width="1.8"/>`;
+      s += `<line x1="${L}" y1="${Y(v)}" x2="${L + side}" y2="${Y(v)}" stroke="#b0b0b0" stroke-width="1.8"/>`;
+    }
+    s += `<rect x="${L}" y="${T}" width="${side}" height="${side}" fill="none" stroke="#000" stroke-width="2.2"/>`;
+
+    // lines from every point to its centroid, once the first update has happened
+    if (G.shown) {
+      let d = '';
+      G.data.forEach((p, i) => {
+        const c = G.cent[G.assignment[i]];
+        d += `M${X(c[0]).toFixed(1)} ${Y(c[1]).toFixed(1)}L${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`;
+      });
+      s += `<path d="${d}" stroke="#000" stroke-width="2.6" fill="none"/>`;
+    }
+    // data
+    G.data.forEach((p, i) => {
+      const col = G.shown ? DOT_COL[G.assignment[i]] : DOT_COL[0];
+      s += `<circle cx="${X(p[0]).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="10" fill="${col}" stroke="${col}" stroke-width="1.5"/>`;
+    });
+    // centroids: matplotlib 'ks' markers
+    const q = 17;
+    G.cent.forEach(c => { s += `<rect x="${(X(c[0]) - q).toFixed(1)}" y="${(Y(c[1]) - q).toFixed(1)}" width="${2 * q}" height="${2 * q}" fill="#000"/>`; });
+    svg.innerHTML = s;
+
+    readout.innerHTML = `<div>score: ${cost(G).toFixed(0)}</div><div>iterations: ${G.iters}</div>`;
+    banner.style.left = (L + side / 2) + 'px';
+    banner.style.top = (T + 0.4 * side) + 'px';
+  }
+
+  function syncUI() {
+    $('bAssign').disabled = G.concluded;
+    banner.hidden = !G.concluded;
+    if (G.concluded) banner.innerHTML = `** Final score **<br>${G.finalJ.toFixed(0)} in ${G.iters} iterations`;
+    draw();
+  }
+
+  // --------------------------------------------------------------- events
+  $('bAssign').addEventListener('click', () => { doAssign(G); syncUI(); });
+  $('bReset').addEventListener('click', () => { G = newGame(RS); drag = null; syncUI(); });
+
+  // Press anywhere in the plot: the NEAREST centroid follows the pointer until release (as in the python).
+  function toData(e) {
+    const r = svg.getBoundingClientRect(), k = geo.W / r.width;                 // the stage is scaled by CSS
+    return [((e.clientX - r.left) * k - geo.L) / geo.side * 100, 100 - ((e.clientY - r.top) * k - geo.T) / geo.side * 100];
+  }
+  const inside = p => p[0] >= 0 && p[0] <= 100 && p[1] >= 0 && p[1] <= 100;
+  svg.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !geo) return;
+    const p = toData(e);
+    if (!inside(p)) return;
+    drag = nearest(G.cent, p);
+    svg.setPointerCapture(e.pointerId);
+    svg.classList.add('dragging');
+    e.preventDefault();
+  });
+  svg.addEventListener('pointermove', e => {
+    if (drag === null) return;
+    const p = toData(e);
+    moveCentroid(G, drag, Math.min(100, Math.max(0, p[0])), Math.min(100, Math.max(0, p[1])), SNAP);
+    draw();
+  });
+  const release = () => {
+    if (drag === null) return;
+    drag = null;
+    svg.classList.remove('dragging');
+    G.shown = true;
+    draw();
+  };
+  svg.addEventListener('pointerup', release);
+  svg.addEventListener('pointercancel', release);
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  new ResizeObserver(draw).observe(wrap);
+
+  // exposed for testing
+  window.km = {
+    get G() { return G; }, SNAP, RS, draw, syncUI,
+    assign() { doAssign(G); syncUI(); },
+    move(k, x, y) { moveCentroid(G, k, x, y, SNAP); draw(); },
+    reset() { $('bReset').click(); },
+  };
+
+  fit();
+  syncUI();
+})();
+</script>
+</body>
+</html>
