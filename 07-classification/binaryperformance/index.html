@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Binary performance metrics</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --accent: #1f77b4;
+    --thumb: #2b2f36;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+  .body { flex: 1 1 0; min-height: 0; display: flex; gap: 20px; }
+
+  /* ---------- plot ---------- */
+  .plot { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .pa { position: relative; width: 100%; height: 100%; }
+  .pa svg { position: absolute; left: 0; top: 0; display: block; }
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #000; }
+
+  /* ---------- right-hand column ---------- */
+  .side { flex: none; width: 660px; padding: 18px 34px 22px; display: flex; flex-direction: column; gap: 22px; min-height: 0; overflow: hidden; }
+  .narrow .side { width: 450px; padding: 12px 22px 16px; gap: 14px; }
+  .grp { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .grp + .grp { border-top: 1px solid var(--border); padding-top: 20px; }
+  .narrow .grp { gap: 9px; }
+  .narrow .grp + .grp { padding-top: 14px; }
+  .grp h2 {
+    margin: 0; font-size: 24px; font-weight: 600; color: var(--muted);
+    letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; min-height: 34px; display: flex; align-items: center;
+  }
+  .narrow .grp h2 { font-size: 20px; min-height: 28px; }
+  .chk { display: flex; align-items: center; gap: 14px; font-size: 32px; cursor: pointer; user-select: none; white-space: nowrap; line-height: 1.25; }
+  .chk input { width: 32px; height: 32px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
+  .narrow .chk { font-size: 26px; gap: 11px; }
+  .narrow .chk input { width: 26px; height: 26px; }
+  .ent { display: flex; align-items: center; gap: 16px; font-size: 32px; white-space: nowrap; }
+  .ent select {
+    font: inherit; font-size: 30px;
+    min-width: 0; width: 190px;
+    padding: 8px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .ent select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .narrow .ent { font-size: 26px; }
+  .narrow .ent select { font-size: 25px; width: 150px; padding: 6px 12px; }
+
+  .srow { display: grid; grid-template-columns: 230px 1fr; align-items: center; column-gap: 14px; }
+  .narrow .srow { grid-template-columns: 160px 1fr; column-gap: 10px; }
+  .vlabel { font-size: 32px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .vlabel sub { font-size: 0.62em; vertical-align: baseline; position: relative; top: 0.28em; }
+  .narrow .vlabel { font-size: 26px; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 40px; margin: 0; background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 34px; height: 34px; margin-top: -12px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+  .narrow input[type="range"] { height: 34px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>Binary performance metrics</h1>
+
+  <div class="body">
+    <section class="card plot">
+      <div class="pa" id="pa">
+        <svg id="plot" role="img" aria-label="Number of false negatives against false positives, with the box of possible classifier outcomes and the lines of constant performance metric"></svg>
+      </div>
+    </section>
+
+    <aside class="card side">
+      <section class="grp">
+        <h2>Dataset</h2>
+        <div class="srow">
+          <div class="vlabel" id="lNn"></div>
+          <input type="range" id="sNn" min="1" max="100" step="1" aria-label="Number of negatives">
+        </div>
+        <div class="srow">
+          <div class="vlabel" id="lNp"></div>
+          <input type="range" id="sNp" min="1" max="100" step="1" aria-label="Number of positives">
+        </div>
+      </section>
+
+      <section class="grp">
+        <h2>Classifiers</h2>
+        <label class="chk"><input type="checkbox" id="cCm"> Show 2 classifiers</label>
+      </section>
+
+      <section class="grp">
+        <h2>Performance metric</h2>
+        <label class="ent">Family
+          <select id="sFam" aria-label="Family of performance metrics">
+            <option>LUF</option>
+            <option>BSS</option>
+            <option>LFF</option>
+          </select>
+        </label>
+        <div class="srow">
+          <div class="vlabel" id="lP1"></div>
+          <input type="range" id="sP1" min="0" max="100" step="1" aria-label="First metric parameter">
+        </div>
+        <div class="srow" id="rP2">
+          <div class="vlabel" id="lP2"></div>
+          <input type="range" id="sP2" min="0" max="100" step="1" aria-label="Second metric parameter">
+        </div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+    // ------------------------------------------------------------ geometry of demo_binaryperformance.py
+  // Everything is computed in data coordinates (x = false positives, y = false negatives, the python's axes), exactly as the
+  // python's draw_* functions do, and returned as a list of primitives in creation order:
+  //   {t:'seg', x1,y1,x2,y2, sty}   a Line2D between two points        {t:'axline', yint, s, sty}   ax.axline([0,yint], slope=s)
+  //   {t:'axv', x, sty}             ax.axvline(x)                      {t:'pt', x, y}              the red centre of the pencil
+  const STY = {
+    parIn:  { w: 4, c: '#1e90ff', a: 1 },   parOut: { w: 2, c: '#000000', a: 0.7 },       // dodgerblue, k
+    penIn:  { w: 2, c: '#1e90ff', a: 1 },   penOut: { w: 1, c: '#000000', a: 1 },
+    sigma:  { w: 4, c: '#ff00ff', a: 1 },   tau:    { w: 4, c: '#2ca02c', a: 1 },         // magenta, tab:green
+  };
+  const FAMILIES = ['LUF', 'BSS', 'LFF'];
+  const linspace = (a, b, n) => { const st = (b - a) / (n - 1); return Array.from({ length: n }, (_, i) => i === n - 1 ? b : a + i * st); };
+
+  function lineIntercept(out, yint, s, Np, Nn, L1, L2) {                            // draw_line_intercept
+    let xmin, xmax, ymin, ymax, yline;
+    if (s < 0) {
+      xmin = Math.max(0, (Np - yint) / s); xmax = Math.min(Nn, -yint / s);
+      ymin = Math.max(0, s * Nn + yint); ymax = Math.min(Np, yint); yline = [ymax, ymin];
+    } else if (s > 0) {
+      xmin = Math.max(0, -yint / s); xmax = Math.min(Nn, (Np - yint) / s);
+      ymin = Math.max(0, s * Nn + yint); ymax = Math.min(Np, yint); yline = [ymin, ymax];
+    } else { xmin = 0; xmax = Nn; yline = [yint, yint]; }
+    if (!Number.isFinite(s) && Math.abs(s) === Infinity) {
+      if (L2) out.push({ t: 'axv', x: yint, sty: L2 });
+      out.push({ t: 'seg', x1: yint, y1: 0, x2: yint, y2: Np, sty: L1 });
+    } else {
+      if (L2) out.push({ t: 'axline', yint, s, sty: L2 });
+      if (s === 0) out.push({ t: 'seg', x1: 0, y1: yint, x2: Nn, y2: yint, sty: L1 });
+      else out.push({ t: 'seg', x1: xmin, y1: yline[0], x2: xmax, y2: yline[1], sty: L1 });
+    }
+  }
+  function parallelLines(out, num, amin, amax, slope, yintfun, Np, Nn, L1, L2) {   // draw_parallel_lines
+    for (const alpha of linspace(amin, amax, num)) lineIntercept(out, yintfun(alpha), slope, Np, Nn, L1, L2);
+  }
+  function lineCenter(out, c, slope, Np, Nn, L1, L2) {                             // draw_line_center
+    if (Math.abs(slope) === Infinity) lineIntercept(out, c[0], Infinity, Np, Nn, L1, L2);
+    else lineIntercept(out, c[1] - c[0] * slope, slope, Np, Nn, L1, L2);
+  }
+  function pencil(out, num, sigma, tau, Np, Nn) {                                  // draw_pencil
+    if (sigma === tau) {
+      parallelLines(out, num, 0, 1, -tau, a => (1 - a) * (Np + tau * Nn), Np, Nn, STY.penIn, STY.penOut);
+      lineIntercept(out, 0, -sigma, Np, Nn, STY.sigma, STY.sigma);
+      lineIntercept(out, Np + tau * Nn, -tau, Np, Nn, STY.tau, STY.tau);
+    } else {
+      const FPc = -(Np + tau * Nn) / (sigma - tau), FNc = -sigma * FPc, c = [FPc, FNc];
+      const ta = Math.atan(-tau), sa = Math.atan(-sigma);
+      for (const ang of linspace(Math.min(ta, sa), Math.max(ta, sa), num)) lineCenter(out, c, Math.tan(ang), Np, Nn, STY.penIn, STY.penOut);
+      out.push({ t: 'pt', x: FPc, y: FNc });
+      lineCenter(out, c, -sigma, Np, Nn, STY.sigma, STY.sigma);
+      lineCenter(out, c, -tau, Np, Nn, STY.tau, STY.tau);
+    }
+  }
+  // parameter <-> slider position, text of the labels (the slider runs 0..100)
+  const tanP = p => Math.tan(p * Math.PI / 2 / 100);
+  const gammaOf = p => tanP(p), deltaOf = p => p / 100, sigmaOf = p => tanP(p), tauOf = p => tanP(p);
+  function familyScene(fam, Nn, Np, p1, p2) {
+    const out = [], NUM = 20;
+    if (fam === 'LUF') {
+      const g = gammaOf(p1);
+      parallelLines(out, NUM, -g * Nn - Np, 0, -g, a => -a, Np, Nn, STY.parIn, STY.parOut);
+    } else if (fam === 'BSS') {
+      const rho = Np / Nn, d = deltaOf(p1);
+      parallelLines(out, NUM, 0, 1, d !== 1 ? -rho * d / (1 - d) : Infinity, a => d !== 1 ? (1 - a) * Np / (1 - d) : Nn * (1 - a), Np, Nn, STY.parIn, STY.parOut);
+    } else pencil(out, NUM, sigmaOf(p1), tauOf(p2), Np, Nn);
+    return out;
+  }
+
+  // ax.axline([0, yint], slope=s): matplotlib draws the chord of the view box along the line (middle two of the four box crossings)
+  function chord(yint, s, w) {
+    const [xlo, xhi, ylo, yhi] = w, x1 = 0, y1 = yint;
+    if (s === 0) return [[xlo, y1], [xhi, y1]];
+    const c = [[xlo, y1 + (xlo - x1) * s], [xhi, y1 + (xhi - x1) * s], [x1 + (ylo - y1) / s, ylo], [x1 + (yhi - y1) / s, yhi]];
+    c.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return [c[1], c[2]];
+  }
+  // clip a segment to the box [xlo,xhi]x[ylo,yhi] (Liang-Barsky); null when nothing is left
+  function clipSeg(x1, y1, x2, y2, w) {
+    const [xlo, xhi, ylo, yhi] = w, dx = x2 - x1, dy = y2 - y1;
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[-dx, x1 - xlo], [dx, xhi - x1], [-dy, y1 - ylo], [dy, yhi - y1]]) {
+      if (p === 0) { if (q < 0) return null; }
+      else { const r = q / p; if (p < 0) { if (r > t1) return null; if (r > t0) t0 = r; } else { if (r < t0) return null; if (r < t1) t1 = r; } }
+    }
+    return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
+  }
+  const fmt2 = v => v.toFixed(2);
+  function paramText(fam, which, p) {                                              // the slider labels (python: gamma / delta / sigma / tau)
+    if (fam === 'LUF') { const g = gammaOf(p); return g > 1000 ? 'inf' : fmt2(g); }
+    if (fam === 'BSS') return fmt2(deltaOf(p));
+    const v = which === 1 ? sigmaOf(p) : tauOf(p);
+    return v > 100 ? 'inf' : fmt2(v);
+  }
+
+  // ------------------------------------------------------------- options
+  // URL options (all optional; handy for setting up a slide)
+  //   ?family=LUF|BSS|LFF    metric family at start-up       ?p1=50  ?p2=50   slider positions (0..100) of the metric parameters
+  //   ?Nn=50  ?Np=50         numbers of negatives / positives (1..100)         ?cm=1   tick "Show 2 classifiers"
+  //   ?ratio=4:3 | 16:10     slide shape (default 16:9)      ?title=0   hide the heading
+  const intP = (k, lo, hi, d) => { const v = parseInt(params.get(k), 10); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+  const famP = FAMILIES.find(f => f.toLowerCase() === (params.get('family') || '').trim().toLowerCase());
+  const S = {
+    Nn: intP('Nn', 1, 100, 50), Np: intP('Np', 1, 100, 50),
+    fam: famP || 'LUF', cm: params.get('cm') === '1',
+    // slider position of every family's parameters; each family keeps its own, and the slider always shows the current family's
+    p: { LUF: [intP('p1', 0, 100, 50)], BSS: [intP('p1', 0, 100, 50)], LFF: [intP('p1', 0, 100, 50), intP('p2', 0, 100, 50)] },
+  };
+  // the python's colours: C markers 'blue' / 'red', centre of the pencil 'tab:red', box 'b'
+  // look: stroke thickness of the axes, box and metric lines (1 = the python's proportions), and the font size of "FP" / "FN" in matplotlib points (python: 40)
+  const LINE = 0.7, FPFN = 28, CMS = 12;   // CMS: diameter of the two classifier dots (python: 22)
+  const COL = { cm1: '#0000ff', cm2: '#ff0000', centre: '#d62728', box: '#0000ff', gray: '#808080' };
+  const U = s => s.replace(/-/g, '\u2212');
+
+  // ---------------------------------------------------------------- drawing
+  const pa = $('pa'), svg = $('plot');
+  const f1 = v => v.toFixed(1);
+
+  function draw() {
+    const W = pa.clientWidth, H = pa.clientHeight;
+    if (!W || !H) return;
+    const fam = S.fam, lff = fam === 'LFF';
+    const win = lff ? [-300, 300, -300, 300] : [-20, 120, -20, 120];
+    const [xlo, xhi, ylo, yhi] = win;
+    // equal aspect: a square axes box of side A; room to its right for "FP" and above it for "FN"
+    const m = 18, A = Math.min((W - 2 * m) / 1.18, (H - 2 * m) / 1.17);
+    const L = (W - 1.18 * A) / 2 + 0.02 * A, T = (H - 1.17 * A) / 2 + 0.135 * A;
+    const pt = A / 800 * 2.6, lw = LINE * pt;                                        // one matplotlib point in pixels, so line widths and sizes keep the python's proportions
+    const X = x => L + (x - xlo) / (xhi - xlo) * A, Y = y => T + (yhi - y) / (yhi - ylo) * A;
+    svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+    const { Nn, Np } = S, [p1, p2] = S.p[fam];
+    const scene = familyScene(fam, Nn, Np, p1, p2 === undefined ? 0 : p2);
+    const wx = 0.06 * (xhi - xlo), ex = [xlo - wx, xhi + wx, ylo - wx, yhi + wx];            // slightly larger window: the clip path trims the stroke ends
+
+    let s = `<defs><clipPath id="clip"><rect x="${f1(L)}" y="${f1(T)}" width="${f1(A)}" height="${f1(A)}"/></clipPath></defs>`;
+    // arrow heads at the four ends of the axes (zorder 2, not clipped)
+    const sa = 14 * pt, hs = sa / 2, tri = (ax, ay, bx, by, cx, cy) => `<path d="M${f1(ax)} ${f1(ay)}L${f1(bx)} ${f1(by)}L${f1(cx)} ${f1(cy)}Z"/>`;
+    let arrows = '';
+    arrows += tri(X(xhi) + hs, Y(0), X(xhi) - hs, Y(0) - hs, X(xhi) - hs, Y(0) + hs);       // >
+    arrows += tri(X(xlo) - hs, Y(0), X(xlo) + hs, Y(0) - hs, X(xlo) + hs, Y(0) + hs);       // <
+    arrows += tri(X(0), Y(yhi) - hs, X(0) - hs, Y(yhi) + hs, X(0) + hs, Y(yhi) + hs);       // ^
+    arrows += tri(X(0), Y(ylo) + hs, X(0) - hs, Y(ylo) - hs, X(0) + hs, Y(ylo) - hs);       // v
+    const gray = lff
+      ? `<rect x="${f1(X(xlo))}" y="${f1(Y(yhi))}" width="${f1(X(0) - X(xlo))}" height="${f1(Y(Np) - Y(yhi))}" fill="${COL.gray}" fill-opacity="0.5"/>` +      // box1: x < 0, y > Np
+        `<rect x="${f1(X(Nn))}" y="${f1(Y(0))}" width="${f1(X(xhi) - X(Nn))}" height="${f1(Y(ylo) - Y(0))}" fill="${COL.gray}" fill-opacity="0.5"/>`         // box2: x > Nn, y < 0
+      : '';
+
+    s += `<g clip-path="url(#clip)">${gray}</g>`;
+    s += `<g fill="#000" stroke="#000" stroke-width="${f1(pt)}" stroke-linejoin="miter">${arrows}</g>`;
+    // the two example classifiers (zorder 2: under the metric lines)
+    const mk = (fx, fy, c) => `<circle cx="${f1(X(fx * Nn))}" cy="${f1(Y(fy * Np))}" r="${f1((CMS / 2 + 0.5) * pt)}" fill="${c}" stroke="${c}" stroke-width="${f1(pt)}"/>`;
+    s += `<g clip-path="url(#clip)">${S.cm ? mk(0.4, 0.8, COL.cm1) + mk(0.6, 0.5, COL.cm2) : ''}</g>`;
+    // axes through the origin (spines at zero, zorder 2.5), no ticks
+    s += `<path d="M${f1(X(xlo))} ${f1(Y(0))}H${f1(X(xhi))}M${f1(X(0))} ${f1(Y(ylo))}V${f1(Y(yhi))}" stroke="#000" stroke-width="${f1(3 * lw)}" fill="none"/>`;
+
+    // the lines of constant metric (zorder 3), in the python's drawing order; then the box and the centre point (zorder 4)
+    let g = '', pts = '';
+    for (const e of scene) {
+      let a;
+      if (e.t === 'pt') { pts += `<circle cx="${f1(X(e.x))}" cy="${f1(Y(e.y))}" r="${f1(10 * pt + 0.5 * pt)}" fill="${COL.centre}" stroke="${COL.centre}" stroke-width="${f1(pt)}"/>`; continue; }
+      if (e.t === 'axline') { if (!Number.isFinite(e.yint)) continue; const c = chord(e.yint, e.s, win); a = [c[0][0], c[0][1], c[1][0], c[1][1]]; }
+      else if (e.t === 'axv') { if (e.x < xlo || e.x > xhi) continue; a = [e.x, ylo, e.x, yhi]; }
+      else { if (![e.x1, e.y1, e.x2, e.y2].every(Number.isFinite) || (e.x1 === e.x2 && e.y1 === e.y2)) continue; a = clipSeg(e.x1, e.y1, e.x2, e.y2, ex); if (!a) continue; }
+      g += `<path d="M${f1(X(a[0]))} ${f1(Y(a[1]))}L${f1(X(a[2]))} ${f1(Y(a[3]))}" stroke="${e.sty.c}" stroke-width="${f1(e.sty.w * lw)}" stroke-opacity="${e.sty.a}" stroke-linecap="square" fill="none"/>`;
+    }
+    s += `<g clip-path="url(#clip)">${g}`;
+    s += `<rect x="${f1(X(0))}" y="${f1(Y(Np))}" width="${f1(X(Nn) - X(0))}" height="${f1(Y(0) - Y(Np))}" fill="none" stroke="${COL.box}" stroke-width="${f1(6 * lw)}" stroke-linejoin="miter"/>`;
+    s += `${pts}</g>`;
+
+    // "FP" past the right end of the x axis, "FN" above the top of the y axis
+    const fz = FPFN * pt;
+    s += `<text x="${f1(L + 1.03 * A)}" y="${f1(Y(0))}" font-size="${f1(fz)}" dominant-baseline="central">FP</text>`;
+    s += `<text x="${f1(X(0))}" y="${f1(T - 0.03 * A - 0.2 * fz)}" font-size="${f1(fz)}" text-anchor="middle">FN</text>`;
+    // N+ and N- (hidden for LFF), each on a white, 80 % opaque box
+    if (!lff) {
+      const nz = 30 * pt, sub = c => `<tspan font-size="${f1(0.7 * nz)}" font-style="normal" dy="${f1(0.22 * nz)}">${c}</tspan>`;
+      const b1 = Y(Np) + 0.37 * nz, b2 = Y(-2) + 0.74 * nz;                                   // baselines: N+ centred on y = Np, N- hanging from y = -2
+      s += `<text class="nl" data-b="${f1(b1)}" x="${f1(X(-2))}" y="${f1(b1)}" font-size="${f1(nz)}" font-style="italic" text-anchor="end">N${sub('+')}</text>`;
+      s += `<text class="nl" data-b="${f1(b2)}" x="${f1(X(Nn))}" y="${f1(b2)}" font-size="${f1(nz)}" font-style="italic" text-anchor="middle">N${sub('\u2212')}</text>`;
+    }
+    svg.innerHTML = s;
+    svg.querySelectorAll('text.nl').forEach(t => {
+      const b = t.getBBox(), nz = 30 * pt, pad = 0.1 * nz, base = +t.dataset.b;
+      t.insertAdjacentHTML('beforebegin', `<rect x="${f1(b.x - pad)}" y="${f1(base - 0.74 * nz - pad)}" width="${f1(b.width + 2 * pad)}" height="${f1(1.04 * nz + 2 * pad)}" fill="#fff" fill-opacity="0.8"/>`);
+    });
+  }
+
+  // --------------------------------------------------------------- controls
+  const lab = () => {
+    $('lNn').innerHTML = `N<sub>n</sub> = ${S.Nn}`;
+    $('lNp').innerHTML = `N<sub>p</sub> = ${S.Np}`;
+    const f = S.fam, [p1, p2] = S.p[f], inf = t => t === 'inf' ? '\u221E' : t;
+    $('lP1').textContent = f === 'LUF' ? `\u03B3 = ${inf(paramText(f, 1, p1))}` : f === 'BSS' ? `\u03B4 = ${paramText(f, 1, p1)}` : `\u03C3 = ${inf(paramText(f, 1, p1))}`;
+    $('lP2').textContent = f === 'LFF' ? `\u03C4 = ${inf(paramText(f, 2, p2))}` : '';
+    $('rP2').hidden = f !== 'LFF';
+  };
+  const syncSliders = () => { $('sP1').value = S.p[S.fam][0]; if (S.fam === 'LFF') $('sP2').value = S.p.LFF[1]; };
+  $('sNn').value = S.Nn; $('sNp').value = S.Np; $('cCm').checked = S.cm; $('sFam').value = S.fam;
+  syncSliders();
+  $('sNn').addEventListener('input', e => { S.Nn = +e.target.value; lab(); draw(); });
+  $('sNp').addEventListener('input', e => { S.Np = +e.target.value; lab(); draw(); });
+  $('cCm').addEventListener('change', e => { S.cm = e.target.checked; draw(); });
+  $('sP1').addEventListener('input', e => { S.p[S.fam][0] = +e.target.value; lab(); draw(); });
+  $('sP2').addEventListener('input', e => { S.p.LFF[1] = +e.target.value; lab(); draw(); });
+  $('sFam').addEventListener('change', e => { S.fam = e.target.value; syncSliders(); lab(); draw(); });
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  new ResizeObserver(draw).observe(pa);
+
+  // exposed for testing
+  window.bp = { S, draw, familyScene, chord, clipSeg, paramText };
+
+  fit();
+  lab();
+  draw();
+})();
+</script>
+</body>
+</html>
