@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Regularization demo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --accent: #1f77b4;
+    --thumb: #2b2f36;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+
+  /* ---------- figure: fit on top, coefficients and errors below ---------- */
+  .fig { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .top { position: relative; flex: 0 0 45%; }
+  .bot { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 28px; padding: 0 24px 8px; }
+  .pane { position: relative; min-width: 0; min-height: 0; }
+  svg { position: absolute; left: 0; top: 0; display: block; }
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #000; }
+  .narrow .bot { gap: 18px; padding: 0 14px 6px; }
+
+  /* ---------- controls ---------- */
+  .ctl { flex: none; padding: 18px 40px 18px; display: flex; flex-direction: column; gap: 14px; }
+  .r1 { display: flex; align-items: center; gap: 52px; }
+  .r2 { display: flex; align-items: center; gap: 36px; }
+  .ent { display: flex; align-items: center; gap: 16px; font-size: 32px; white-space: nowrap; }
+  .ent input, .ent select {
+    font: inherit; font-size: 30px;
+    min-width: 0;
+    padding: 8px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .ent input { width: 140px; }
+  .ent select { cursor: pointer; width: 170px; }
+  .ent input:focus-visible, .ent select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .btn {
+    font: inherit; font-size: 30px;
+    padding: 10px 26px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s;
+  }
+  .btn:hover { background: #f1f5f9; }
+  .btn:active { background: #e3ebf4; }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .lam { font-size: 40px; line-height: 1.1; min-width: 440px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .narrow .ctl { padding: 14px 26px; gap: 10px; }
+  .narrow .r1 { gap: 30px; }
+  .narrow .r2 { gap: 24px; }
+  .narrow .ent { font-size: 26px; gap: 12px; }
+  .narrow .ent input, .narrow .ent select { font-size: 25px; padding: 6px 12px; }
+  .narrow .ent input { width: 112px; }
+  .narrow .ent select { width: 140px; }
+  .narrow .btn { font-size: 25px; padding: 8px 18px; }
+  .narrow .lam { font-size: 32px; min-width: 350px; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    flex: 1 1 auto; min-width: 0; height: 52px; margin: 0; background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 44px; height: 44px; margin-top: -16px; border-radius: 50%;
+    background: var(--thumb); border: 5px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 12px; border-radius: 6px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 44px; height: 44px; border-radius: 50%;
+    background: var(--thumb); border: 5px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+  .narrow input[type="range"] { height: 44px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>Regularization demo</h1>
+
+  <section class="card fig">
+    <div class="top" id="top"><svg id="sTop" role="img" aria-label="Polynomial fit (degree 20) to the training data"></svg></div>
+    <div class="bot">
+      <div class="pane" id="pCoef"><svg id="sCoef" role="img" aria-label="Absolute values of the 20 fitted coefficients"></svg></div>
+      <div class="pane" id="pPerf"><svg id="sPerf" role="img" aria-label="Training and test mean squared error"></svg></div>
+    </div>
+  </section>
+
+  <section class="card ctl">
+    <div class="r1">
+      <label class="ent">N train <input id="eN" spellcheck="false" autocomplete="off" inputmode="numeric" aria-label="Number of training points"></label>
+      <button class="btn" id="bR">Resample train</button>
+      <label class="ent">Regularizer
+        <select id="sReg" aria-label="Regularizer">
+          <option>None</option>
+          <option>Ridge</option>
+          <option>Lasso</option>
+        </select>
+      </label>
+    </div>
+    <div class="r2">
+      <div class="lam" id="lLam"></div>
+      <input type="range" id="sLam" min="0" max="80" step="1" aria-label="log lambda">
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // ---------------------------------------------------------------- RNG
+  // Mersenne Twister (MT19937) + numpy's legacy Gaussian + shuffle, so the sample stream is
+  // numpy's: np.random.seed(s); then sklearn make_blobs (normal per cluster, then shuffle).
+  function makeRNG(seed) {
+    const mt = new Uint32Array(624);
+    let mti = 624, hasGauss = false, gauss = 0;
+    mt[0] = seed >>> 0;
+    for (let i = 1; i < 624; i++) mt[i] = (Math.imul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+    function next32() {
+      if (mti >= 624) {
+        let kk = 0, y;
+        for (; kk < 624 - 397; kk++) {
+          y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+          mt[kk] = mt[kk + 397] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        }
+        for (; kk < 623; kk++) {
+          y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+          mt[kk] = mt[kk + (397 - 624)] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        }
+        y = (mt[623] & 0x80000000) | (mt[0] & 0x7fffffff);
+        mt[623] = mt[396] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        mti = 0;
+      }
+      let y = mt[mti++];
+      y ^= (y >>> 11);
+      y ^= (y << 7) & 0x9d2c5680;
+      y ^= (y << 15) & 0xefc60000;
+      y ^= (y >>> 18);
+      return y >>> 0;
+    }
+    const double = () => ((next32() >>> 5) * 67108864 + (next32() >>> 6)) / 9007199254740992;
+    function normal() {                      // numpy legacy_gauss (polar Box-Muller, two per pair)
+      if (hasGauss) { hasGauss = false; return gauss; }
+      let x1, x2, r2;
+      do { x1 = 2 * double() - 1; x2 = 2 * double() - 1; r2 = x1 * x1 + x2 * x2; } while (r2 >= 1 || r2 === 0);
+      const f = Math.sqrt(-2 * Math.log(r2) / r2);
+      gauss = f * x1; hasGauss = true;
+      return f * x2;
+    }
+    function interval(max) {                 // numpy random_interval (masked rejection)
+      if (max === 0) return 0;
+      let mask = max;
+      mask |= mask >>> 1; mask |= mask >>> 2; mask |= mask >>> 4; mask |= mask >>> 8; mask |= mask >>> 16;
+      let v;
+      while ((v = (next32() & mask) >>> 0) > max);
+      return v;
+    }
+    function shuffle(a) {                    // RandomState.shuffle on a 1-D array
+      for (let i = a.length - 1; i > 0; i--) { const j = interval(i); const t = a[i]; a[i] = a[j]; a[j] = t; }
+      return a;
+    }
+    return { normal, shuffle, next32, double };
+  }
+
+  // ------------------------------------------------------------ data and models (demo_regularization.py)
+  const P = 20, NTEST = 10, NPLOT = 100;
+  const XMIN = -4, XMAX = 4, YMIN = -2, YMAX = 2;
+  const EPS = 2.220446049250313e-16;
+  // np.arange(-5, 3.1, 0.1): 81 values, computed by numpy as start + i * (second - start)
+  const LOGL = (() => { const d = (-5 + 0.1) - (-5); return Array.from({ length: 81 }, (_, i) => -5 + i * d); })();
+  const XX = Array.from({ length: NPLOT }, (_, i) => XMIN + (XMAX - XMIN) * i / (NPLOT - 1));        // np.linspace(xmin, xmax, Nplot)
+  const COEF_YLIM = { None: 100, Ridge: 60, Lasso: 1.5 };
+  const MODELS = ['None', 'Ridge', 'Lasso'];
+
+  // gen_data(): one rnd.uniform(-3, 3, size=n) call (all uniforms first), then rnd.normal(size=n); the first Ntrain are training data
+  function genData(rnd, Ntrain) {
+    const n = Ntrain + NTEST;
+    const x = Array.from({ length: n }, () => -3 + 6 * rnd.double());
+    const y = x.map(v => Math.sin(v) + rnd.normal() / 3);
+    return { Xtrain: x.slice(0, Ntrain), Ytrain: y.slice(0, Ntrain), Xtest: x.slice(Ntrain), Ytest: y.slice(Ntrain) };
+  }
+
+  const mean = a => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s / a.length; };
+  const dotv = (a, b) => { let s = 0; for (let i = 0, n = a.length; i < n; i++) s += a[i] * b[i]; return s; };
+
+  // All fits are of  y ~ intercept + sum_p theta_p x^p  (p = 1..20, raw monomials, as in the python), fitted on the centred data
+  // like sklearn does (fit_intercept=True).
+  //   None   LinearRegression: minimum-norm least squares through an SVD, singular values <= cond * s_max dropped
+  //   Ridge  Ridge(alpha): (X'X + alpha I) theta = X'y, evaluated through the same SVD (sklearn solves the normal equations with a
+  //          Cholesky factorisation, which is only accurate to a few digits for these columns: they span 1 ... 3^20)
+  //   Lasso  Lasso(alpha): sklearn's cyclic coordinate descent, 1000 sweeps, tol 1e-4 (it does not converge on these columns, so
+  //          the iterate after the sweeps is what is shown, and the path is reproduced step by step)
+  function makeProblem(D, cond) {
+    const N = D.Xtrain.length;
+    const cols = Array.from({ length: P }, (_, j) => Float64Array.from(D.Xtrain, x => Math.pow(x, j + 1)));
+    const cm = cols.map(mean), ym = mean(D.Ytrain);
+    const A = cols.map((c, j) => Float64Array.from(c, v => v - cm[j]));                 // centred columns
+    const yc = Float64Array.from(D.Ytrain, v => v - ym);
+    let svd = null;
+
+    function getSVD() {                                                                  // one-sided Jacobi, accurate for graded columns
+      if (svd) return svd;
+      const B = A.map(c => Float64Array.from(c));
+      const V = Array.from({ length: P }, (_, i) => { const v = new Float64Array(P); v[i] = 1; return v; });
+      for (let sweep = 0; sweep < 80; sweep++) {
+        let rot = 0;
+        for (let p = 0; p < P - 1; p++) for (let r = p + 1; r < P; r++) {
+          const alpha = dotv(B[p], B[p]), beta = dotv(B[r], B[r]), gamma = dotv(B[p], B[r]);
+          if (gamma === 0 || Math.abs(gamma) <= 1e-15 * Math.sqrt(alpha * beta)) continue;
+          rot++;
+          const zeta = (beta - alpha) / (2 * gamma);
+          const t = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+          const c = 1 / Math.sqrt(1 + t * t), s = c * t;
+          const Bp = B[p], Br = B[r], Vp = V[p], Vr = V[r];
+          for (let i = 0; i < N; i++) { const a = Bp[i], b = Br[i]; Bp[i] = c * a - s * b; Br[i] = s * a + c * b; }
+          for (let i = 0; i < P; i++) { const a = Vp[i], b = Vr[i]; Vp[i] = c * a - s * b; Vr[i] = s * a + c * b; }
+        }
+        if (!rot) break;
+      }
+      const sv = B.map(c => Math.sqrt(dotv(c, c)));
+      const by = B.map(c => dotv(c, yc));                                                // = s_j (u_j . y)
+      svd = { B, V, sv, by, smax: Math.max(...sv) };
+      return svd;
+    }
+    const combine = weights => {                                                         // theta = sum_j weights_j V_j
+      const { V } = getSVD(), th = new Float64Array(P);
+      for (let j = 0; j < P; j++) { const w = weights[j]; if (w) for (let i = 0; i < P; i++) th[i] += w * V[j][i]; }
+      return th;
+    };
+
+    function olsTheta() {
+      const { sv, by, smax } = getSVD();
+      return combine(sv.map((s, j) => (s > cond * smax) ? by[j] / (s * s) : 0));
+    }
+    function ridgeTheta(alpha) {
+      const { sv, by } = getSVD();
+      return combine(sv.map((s, j) => by[j] / (s * s + alpha)));
+    }
+
+    // enet_coordinate_descent(w=0, alpha_cd = alpha * N, beta = 0, X, y, max_iter=1000, tol=1e-4), cyclic, no positivity
+    function lassoTheta(alpha) {
+      const a = alpha * N, w = new Float64Array(P);
+      const n2 = A.map(c => dotv(c, c)), R = Float64Array.from(yc), tol = 1e-4 * dotv(yc, yc);
+      const gapOf = () => {
+        let dual = 0, l1 = 0;
+        for (let j = 0; j < P; j++) { dual = Math.max(dual, Math.abs(dotv(A[j], R))); l1 += Math.abs(w[j]); }
+        const Rn2 = dotv(R, R), Ry = dotv(R, yc), sc = dual > a ? a / dual : 1;
+        return (0.5 * Rn2 + a * l1) - (-0.5 * sc * sc * Rn2 + sc * Ry);
+      };
+      if (gapOf() <= tol) return w;
+      for (let it = 0; it < 1000; it++) {
+        let wmax = 0, dwmax = 0;
+        for (let j = 0; j < P; j++) {
+          if (n2[j] === 0) continue;
+          const wj = w[j], c = A[j];
+          const tmp = dotv(c, R) + wj * n2[j];
+          const wn = (tmp > 0 ? 1 : tmp < 0 ? -1 : 0) * Math.max(Math.abs(tmp) - a, 0) / n2[j];
+          w[j] = wn;
+          if (wn !== wj) { const d = wj - wn; for (let i = 0; i < N; i++) R[i] += d * c[i]; }
+          dwmax = Math.max(dwmax, Math.abs(wn - wj)); wmax = Math.max(wmax, Math.abs(wn));
+        }
+        if (wmax === 0 || dwmax / wmax <= 1e-4 || it === 999) { if (gapOf() <= tol) break; }
+      }
+      return w;
+    }
+
+    const cache = new Map();
+    // model(kind, i): everything the python's build_model keeps for log-lambda index i
+    function model(kind, i) {
+      const key = kind === 'None' ? 'None' : kind + i;                                   // plain least squares does not depend on lambda
+      if (cache.has(key)) return cache.get(key);
+      const alpha = Math.pow(10, LOGL[i]);
+      const th = kind === 'None' ? olsTheta() : kind === 'Ridge' ? ridgeTheta(alpha) : lassoTheta(alpha);
+      let b0 = ym; for (let j = 0; j < P; j++) b0 -= th[j] * cm[j];
+      const pred = x => { let y = b0; for (let j = 0; j < P; j++) y += th[j] * Math.pow(x, j + 1); return y; };
+      const mse = (X, Y) => mean(X.map((x, k) => (Y[k] - pred(x)) ** 2));
+      const m = { theta0: b0, theta1: th, lines: XX.map(pred), MSEtrain: mse(D.Xtrain, D.Ytrain), MSEtest: mse(D.Xtest, D.Ytest), coef_ylim: COEF_YLIM[kind] };
+      cache.set(key, m);
+      return m;
+    }
+    return { model, olsTheta, ridgeTheta, lassoTheta, getSVD, N };
+  }
+
+  // ------------------------------------------------------------- options
+  // URL options (all optional)
+  //   ?cond=1e-6  singular-value cutoff of plain least squares (regularizer "None"). Default: machine epsilon, scipy's default and
+  //               what sklearn < 1.7 used (the coefficient axis, 0..100, of the python figure was made for it). sklearn >= 1.7
+  //               uses LinearRegression.tol = 1e-6, which leaves almost nothing of a degree-20 fit on these raw columns.
+  //   ?seed=23    seed of the random stream      ?N=80  ?reg=None|Ridge|Lasso  ?ll=-4.8 (log10 lambda, snapped to the grid)
+  //   ?values=1   print the numbers above the MSE bars (and mark bars that run off the axis with a triangle)
+  //   ?ratio=4:3 | 16:10   slide shape (default 16:9)      ?title=0   hide the heading
+  const condP = parseFloat(params.get('cond'));
+  const COND = Number.isFinite(condP) && condP >= 0 ? condP : EPS;
+  const seedP = params.get('seed');
+  const SEED = /^\d+$/.test(seedP || '') ? Number(seedP) % 4294967296 : 23;
+  const SHOWVALS = params.get('values') === '1';
+  const NMAX = 5000;
+  const nP = parseInt(params.get('N'), 10);
+  const regP = MODELS.find(m => m.toLowerCase() === (params.get('reg') || '').trim().toLowerCase());
+  const llP = parseFloat(params.get('ll'));
+  const nearest = v => LOGL.reduce((b, x, i) => Math.abs(x - v) < Math.abs(LOGL[b] - v) ? i : b, 0);
+
+  const S = {
+    N: Number.isFinite(nP) ? Math.max(1, Math.min(NMAX, nP)) : 80,
+    kind: regP || 'None',
+    idx: Number.isFinite(llP) ? nearest(llP) : 2,                 // lmbda_ind = 2  ->  log(lambda) = -4.8
+    D: null, prob: null,
+  };
+  const rnd = makeRNG(SEED);                                       // the python's global RandomState(23), shared by every resample
+  const resample = () => { S.D = genData(rnd, S.N); S.prob = makeProblem(S.D, COND); };      // press_resample_train()
+  resample();                                                      // initialize_data()
+  const cur = () => S.prob.model(S.kind, S.idx);
+
+  const COL = { data: '#ff00ff', line: '#0000ff', coef: '#1e90ff', perf: '#008000' };       // matplotlib 'm', 'b', dodgerblue, green
+  const f1 = v => v.toFixed(1);
+  const U = s => s.replace(/-/g, '\u2212');
+  const geo = {};
+
+  // ---------------------------------------------------------------- top panel
+  // The unregularised fit reaches 1e8 inside the +-2 window's neighbourhood: cut the polyline against the window ourselves (what
+  // matplotlib's path clipping does) rather than handing huge coordinates to the renderer.
+  function clipped(xs, ys, lo, hi, X, Y) {
+    let d = '', open = false;
+    for (let i = 0; i + 1 < xs.length; i++) {
+      const y0 = ys[i], y1 = ys[i + 1];
+      if (!Number.isFinite(y0) || !Number.isFinite(y1)) { open = false; continue; }
+      let t0 = 0, t1 = 1;
+      if (y0 === y1) { if (y0 < lo || y0 > hi) { open = false; continue; } }
+      else {
+        const a = (lo - y0) / (y1 - y0), b = (hi - y0) / (y1 - y0);
+        t0 = Math.max(0, Math.min(a, b)); t1 = Math.min(1, Math.max(a, b));
+        if (t0 >= t1) { open = false; continue; }
+      }
+      const xa = xs[i] + t0 * (xs[i + 1] - xs[i]), ya = y0 + t0 * (y1 - y0);
+      const xb = xs[i] + t1 * (xs[i + 1] - xs[i]), yb = y0 + t1 * (y1 - y0);
+      if (!open || t0 > 0) d += `M${f1(X(xa))} ${f1(Y(ya))}`;
+      d += `L${f1(X(xb))} ${f1(Y(yb))}`;
+      open = t1 === 1;
+    }
+    return d;
+  }
+
+  function drawTop(m) {
+    const host = $('top'), svg = $('sTop');
+    const W = host.clientWidth, H = host.clientHeight;
+    if (!W || !H) return;
+    const mx = 26, my = 14, aw = W - 2 * mx, ah = H - 2 * my;
+    const X = x => mx + (x - XMIN) / (XMAX - XMIN) * aw, Y = y => my + (YMAX - y) / (YMAX - YMIN) * ah;
+    svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const pad = 1.5 * 8 / ah * (YMAX - YMIN);                      // let the stroke ends run past the window; the clip crops them
+    const lo = YMIN - pad, hi = YMAX + pad;
+
+    let s = `<defs><clipPath id="clipTop"><rect x="${mx}" y="${my}" width="${aw}" height="${ah}"/></clipPath></defs><g clip-path="url(#clipTop)">`;
+    let dots = '';                                                  // the training data (magenta), then the fitted curve on top
+    S.D.Xtrain.forEach((x, i) => {
+      const y = S.D.Ytrain[i];
+      if (x > XMIN - 0.3 && x < XMAX + 0.3 && y > lo && y < hi) dots += `<circle cx="${f1(X(x))}" cy="${f1(Y(y))}" r="12.5"/>`;
+    });
+    s += `<g fill="${COL.data}">${dots}</g>`;
+    s += `<path d="${clipped(XX, m.lines, lo, hi, X, Y)}" stroke="${COL.line}" stroke-width="8" fill="none" stroke-linejoin="round"/></g>`;
+    // axes through the origin (the python moves the right and bottom spines to zero; no ticks, no labels)
+    s += `<path d="M${f1(mx)} ${f1(Y(0))}H${f1(mx + aw)}M${f1(X(0))} ${f1(my)}V${f1(my + ah)}" stroke="#000" stroke-width="2.5" fill="none"/>`;
+    svg.innerHTML = s;
+  }
+
+  // ---------------------------------------------------------------- bar charts
+  // Bars on an axis whose limits are matplotlib's automatic ones: x from the outer bar edges plus 5 %, y from 0 to ymax.
+  // Bars taller than ymax are cut off by the axes, as in matplotlib. Tick labels sit under the baseline.
+  const fmt3 = v => !Number.isFinite(v) ? 'nan'
+    : (v !== 0 && (Math.abs(v) < 1e-3 || Math.abs(v) >= 1e4)) ? v.toExponential(2).replace('e+', 'e').replace(/\.?0+e/, 'e')
+    : String(+v.toPrecision(3));
+  function drawBars(paneId, svgId, spec) {
+    const host = $(paneId), svg = $(svgId);
+    const W = host.clientWidth, H = host.clientHeight;
+    if (!W || !H) return null;
+    const narrow = $('stage').classList.contains('narrow');
+    const lblH = Math.round(spec.font * (narrow ? 1.9 : 1.95)), mx = 22, top = SHOWVALS ? 46 : 14;
+    const base = H - lblH, ph = base - top, aw = W - 2 * mx;
+    svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const [x0, x1] = spec.xlim, X = x => mx + (x - x0) / (x1 - x0) * aw;
+    let s = '', clippedN = 0;
+    spec.vals.forEach((v, i) => {
+      const hgt = Number.isFinite(v) ? Math.max(0, Math.min(v, spec.ymax)) / spec.ymax * ph : 0;
+      const cx = X(spec.xs[i]), bw = spec.bw / (x1 - x0) * aw;
+      s += `<rect x="${f1(cx - bw / 2)}" y="${f1(base - hgt)}" width="${f1(bw)}" height="${f1(hgt)}" fill="${spec.color}" data-v="${v}"/>`;
+      if (v > spec.ymax) { clippedN++; if (SHOWVALS && !spec.nums) s += `<path d="M${f1(cx - 9)} ${f1(top - 4)}h18l-9 -16z" fill="#5d6570"/>`; }
+      if (SHOWVALS && spec.nums) s += `<text x="${f1(cx)}" y="${f1(Math.max(top - 8, base - hgt - 8))}" text-anchor="middle" font-size="30" style="fill:#5d6570">${v > spec.ymax ? '\u25B2 ' : ''}${fmt3(v)}</text>`;
+    });
+    s += `<path d="M${f1(mx)} ${f1(base)}H${f1(mx + aw)}" stroke="#000" stroke-width="2.5" fill="none"/>`;
+    spec.ticks.forEach(([x, label]) => {
+      s += `<path d="M${f1(X(x))} ${f1(base)}v10" stroke="#000" stroke-width="2.5" fill="none"/>`;
+      s += `<text x="${f1(X(x))}" y="${f1(base + 10 + spec.font * 0.95)}" text-anchor="middle" font-size="${spec.font}">${label}</text>`;
+    });
+    svg.innerHTML = s;
+    return { top, base, ph };
+  }
+
+  function draw() {
+    const m = cur(), narrow = $('stage').classList.contains('narrow');
+    drawTop(m);
+    const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+    geo.coef = drawBars('pCoef', 'sCoef', {
+      vals: m.theta1.map(Math.abs), xs: ids, bw: 0.8, xlim: [-0.39, 21.39], ymax: m.coef_ylim, color: COL.coef,
+      ticks: ids.filter(i => i % 2 === 1).map(i => [i, String(i)]), font: narrow ? 30 : 40, nums: false,
+    });
+    geo.perf = drawBars('pPerf', 'sPerf', {
+      vals: [m.MSEtrain, m.MSEtest], xs: [0, 1], bw: 0.3, xlim: [-0.215, 1.215], ymax: 0.4, color: COL.perf,
+      ticks: [[0, 'MSE train'], [1, 'MSE test']], font: narrow ? 40 : 54, nums: true,
+    });
+  }
+
+  // --------------------------------------------------------------- controls
+  const lamText = () => U(`log(\u03BB) = ${LOGL[S.idx].toFixed(2)}`).replace('\u22120.00', '0.00');
+  const lab = () => { $('lLam').textContent = lamText(); };
+  $('sLam').value = S.idx;
+  $('sLam').addEventListener('input', e => { S.idx = +e.target.value; lab(); draw(); });      // change_lmbda()
+  $('eN').value = S.N;
+  $('sReg').value = S.kind;
+  $('sReg').addEventListener('change', e => { S.kind = e.target.value; draw(); });             // select_reg_type()
+  $('bR').addEventListener('click', () => { resample(); draw(); });                            // press_resample_train()
+  // N train: Enter (or leaving the box) draws a new training set of that size; anything that is not a whole number >= 1 is ignored
+  $('eN').addEventListener('change', e => {
+    const t = e.target.value;
+    if (/^\s*[+-]?\d+\s*$/.test(t) && parseInt(t, 10) >= 1) {
+      S.N = Math.min(NMAX, parseInt(t, 10));
+      resample();
+      draw();
+    }
+    e.target.value = S.N;
+  });
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  const ro = new ResizeObserver(draw);
+  ro.observe($('top')); ro.observe($('pCoef')); ro.observe($('pPerf'));
+
+  // exposed for testing
+  window.rg = { S, COND, geo, draw, cur, resample, lamText };
+
+  fit();
+  lab();
+  draw();
+})();
+</script>
+</body>
+</html>
