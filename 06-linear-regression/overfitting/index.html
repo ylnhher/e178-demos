@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overfitting demo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --accent: #1f77b4;
+    --thumb: #2b2f36;
+    /* the python figure is typeset with LaTeX (text.usetex), i.e. Computer Modern */
+    --serif: "Latin Modern Roman", "CMU Serif", "STIX Two Text", "Cambria Math", "Times New Roman", Times, serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+
+  /* ---------- figure: fit on top, two bar charts below ---------- */
+  .fig { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .top { position: relative; flex: 0 0 41%; }
+  .bot { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 0 24px 10px; }
+  .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .bars { position: relative; flex: 1 1 0; min-height: 0; }
+  .lbls { position: relative; flex: none; height: 132px; font-family: var(--serif); color: #000; }
+  svg { position: absolute; left: 0; top: 0; display: block; }
+  svg text { font-family: var(--serif); }
+  .lb { position: absolute; top: 8px; transform: translateX(-50%); white-space: nowrap; }
+  .narrow .bot { gap: 16px; padding: 0 14px 8px; }
+  .narrow .lbls { height: 104px; }
+
+  /* TeX-like math for the bar labels */
+  .m { display: inline-flex; align-items: center; font-size: 54px; line-height: 1; white-space: nowrap; }
+  .m i { font-style: italic; }
+  .fr { display: inline-flex; flex-direction: column; align-items: center; font-size: 0.72em; line-height: 1.12; margin-right: 0.14em; }
+  .fr .n { border-bottom: 0.07em solid currentColor; padding: 0 0.14em 0.04em; }
+  .fr .d { padding: 0.05em 0.14em 0; }
+  .fr .d.sq { padding-top: 0.2em; }
+  .sq .rad { border-top: 0.07em solid currentColor; padding: 0.04em 0.05em 0; margin-left: -0.04em; }
+  .nm { margin: 0 0.04em; font-size: 1.05em; }
+  .th { position: relative; display: inline-block; text-decoration: underline; text-decoration-thickness: 0.06em; text-underline-offset: 0.12em; }
+  .th::before { content: "\02C6"; position: absolute; left: 50%; top: -0.30em; transform: translateX(-46%) scaleX(1.25); font-style: normal; font-size: 1.05em; line-height: 1; }
+  .m sub { font-size: 0.62em; line-height: 0; position: relative; top: 0.30em; vertical-align: baseline; margin: 0 0.02em; }
+  .tl { font-size: 46px; line-height: 1; }
+  .narrow .m { font-size: 40px; }
+  .narrow .tl { font-size: 34px; }
+
+  /* ---------- degree slider ---------- */
+  .ctl { flex: none; display: flex; align-items: center; gap: 40px; padding: 20px 44px; }
+  .deg { font-size: 56px; line-height: 1.1; min-width: 380px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .narrow .ctl { gap: 24px; padding: 14px 28px; }
+  .narrow .deg { font-size: 42px; min-width: 285px; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    flex: 1 1 auto; min-width: 0; height: 52px; margin: 0; background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 44px; height: 44px; margin-top: -16px; border-radius: 50%;
+    background: var(--thumb); border: 5px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 12px; border-radius: 6px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 44px; height: 44px; border-radius: 50%;
+    background: var(--thumb); border: 5px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>Overfitting demo</h1>
+
+  <section class="card fig">
+    <div class="top" id="top"><svg id="sTop" role="img" aria-label="Polynomial fit to the training data: data points, fitted values and the red errors"></svg></div>
+    <div class="bot">
+      <div class="pane">
+        <div class="bars" id="bCoef"><svg id="sCoef" role="img" aria-label="Average absolute value and root-mean-square of the fitted coefficients"></svg></div>
+        <div class="lbls" id="lCoef">
+          <div class="lb"><span class="m"><span class="fr"><span class="n">1</span><span class="d"><i>P</i></span></span><span class="nm">&#8214;</span><span class="th"><i>&theta;</i></span><sub>1</sub><span class="nm">&#8214;</span><sub>1</sub></span></div>
+          <div class="lb"><span class="m"><span class="fr"><span class="n">1</span><span class="d sq"><span>&radic;</span><span class="rad"><i>P</i></span></span></span><span class="nm">&#8214;</span><span class="th"><i>&theta;</i></span><sub>1</sub><span class="nm">&#8214;</span><sub>2</sub></span></div>
+        </div>
+      </div>
+      <div class="pane">
+        <div class="bars" id="bPerf"><svg id="sPerf" role="img" aria-label="Training and validation mean squared error"></svg></div>
+        <div class="lbls" id="lPerf">
+          <div class="lb tl">MSE train</div>
+          <div class="lb tl">MSE val</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card ctl">
+    <div class="deg" id="lDeg"></div>
+    <input type="range" id="sDeg" min="1" max="22" step="1" aria-label="Polynomial degree">
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // ---------------------------------------------------------------- RNG
+  // Mersenne Twister (MT19937) + numpy's legacy Gaussian + shuffle, so the sample stream is
+  // numpy's: np.random.seed(s); then sklearn make_blobs (normal per cluster, then shuffle).
+  function makeRNG(seed) {
+    const mt = new Uint32Array(624);
+    let mti = 624, hasGauss = false, gauss = 0;
+    mt[0] = seed >>> 0;
+    for (let i = 1; i < 624; i++) mt[i] = (Math.imul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+    function next32() {
+      if (mti >= 624) {
+        let kk = 0, y;
+        for (; kk < 624 - 397; kk++) {
+          y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+          mt[kk] = mt[kk + 397] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        }
+        for (; kk < 623; kk++) {
+          y = (mt[kk] & 0x80000000) | (mt[kk + 1] & 0x7fffffff);
+          mt[kk] = mt[kk + (397 - 624)] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        }
+        y = (mt[623] & 0x80000000) | (mt[0] & 0x7fffffff);
+        mt[623] = mt[396] ^ (y >>> 1) ^ ((y & 1) ? 0x9908b0df : 0);
+        mti = 0;
+      }
+      let y = mt[mti++];
+      y ^= (y >>> 11);
+      y ^= (y << 7) & 0x9d2c5680;
+      y ^= (y << 15) & 0xefc60000;
+      y ^= (y >>> 18);
+      return y >>> 0;
+    }
+    const double = () => ((next32() >>> 5) * 67108864 + (next32() >>> 6)) / 9007199254740992;
+    function normal() {                      // numpy legacy_gauss (polar Box-Muller, two per pair)
+      if (hasGauss) { hasGauss = false; return gauss; }
+      let x1, x2, r2;
+      do { x1 = 2 * double() - 1; x2 = 2 * double() - 1; r2 = x1 * x1 + x2 * x2; } while (r2 >= 1 || r2 === 0);
+      const f = Math.sqrt(-2 * Math.log(r2) / r2);
+      gauss = f * x1; hasGauss = true;
+      return f * x2;
+    }
+    function interval(max) {                 // numpy random_interval (masked rejection)
+      if (max === 0) return 0;
+      let mask = max;
+      mask |= mask >>> 1; mask |= mask >>> 2; mask |= mask >>> 4; mask |= mask >>> 8; mask |= mask >>> 16;
+      let v;
+      while ((v = (next32() & mask) >>> 0) > max);
+      return v;
+    }
+    function shuffle(a) {                    // RandomState.shuffle on a 1-D array
+      for (let i = a.length - 1; i > 0; i--) { const j = interval(i); const t = a[i]; a[i] = a[j]; a[j] = t; }
+      return a;
+    }
+    return { normal, shuffle, next32, double };
+  }
+
+  // ------------------------------------------------------------ data and model (demo_overfitting.py)
+  // 100 points: X ~ U(-3, 3), y = sin(X) + N(0, 1)/3 from RandomState(seed); the fixed mask picks the training points
+  const SIND = '0100100010100100100010100010000000010010100000001001010000101000100010000100001000001010000100000000'.split('').map(c => c === '1');
+  const XMIN = -4, XMAX = 4, YMIN = -2, YMAX = 2;
+  const XX = Array.from({ length: 200 }, (_, i) => XMIN + (XMAX - XMIN) * i / 199);       // np.linspace(xmin, xmax, 200)
+  function genData(seed) {
+    const rnd = makeRNG(seed);
+    const X = Array.from({ length: 100 }, () => -3 + 6 * rnd.double());                  // uniform(-3, 3, size=100): all uniforms first ...
+    const y = X.map(x => Math.sin(x) + rnd.normal() / 3);                                  // ... then the 100 normals
+    const D = { Xtrain: [], Ytrain: [], Xval: [], Yval: [] };
+    X.forEach((x, i) => { (SIND[i] ? D.Xtrain : D.Xval).push(x); (SIND[i] ? D.Ytrain : D.Yval).push(y[i]); });
+    return D;
+  }
+
+  const EPS = 2.220446049250313e-16;
+  const mean = a => { let s = 0; for (const v of a) s += v; return s / a.length; };
+
+  // LinearRegression on PolynomialFeatures(degree): centred least squares, minimum-norm solution through an SVD
+  // (one-sided Jacobi, accurate for the badly scaled monomial columns). Singular values <= cond * s_max are dropped:
+  // scipy's default (machine epsilon) is what sklearn < 1.7 used; sklearn >= 1.7 uses LinearRegression.tol = 1e-6.
+  function fitPoly(degree, X, Y, cond) {
+    const n = X.length, q = degree;
+    const A = Array.from({ length: q }, (_, j) => Float64Array.from(X, x => Math.pow(x, j + 1)));      // columns x^1 .. x^q
+    const cm = A.map(mean);
+    A.forEach((c, j) => { for (let i = 0; i < n; i++) c[i] -= cm[j]; });
+    const ym = mean(Y), yc = Float64Array.from(Y, v => v - ym);
+    const V = Array.from({ length: q }, (_, i) => { const v = new Float64Array(q); v[i] = 1; return v; });
+    const dot = (a, b) => { let s = 0; for (let i = 0; i < n; i++) s += a[i] * b[i]; return s; };
+    for (let sweep = 0; sweep < 80; sweep++) {
+      let rot = 0;
+      for (let p = 0; p < q - 1; p++) for (let r = p + 1; r < q; r++) {
+        const alpha = dot(A[p], A[p]), beta = dot(A[r], A[r]), gamma = dot(A[p], A[r]);
+        if (gamma === 0 || Math.abs(gamma) <= 1e-15 * Math.sqrt(alpha * beta)) continue;
+        rot++;
+        const zeta = (beta - alpha) / (2 * gamma);
+        const t = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta));
+        const c = 1 / Math.sqrt(1 + t * t), s = c * t;
+        for (let i = 0; i < n; i++) { const a = A[p][i], b = A[r][i]; A[p][i] = c * a - s * b; A[r][i] = s * a + c * b; }
+        for (let i = 0; i < q; i++) { const a = V[p][i], b = V[r][i]; V[p][i] = c * a - s * b; V[r][i] = s * a + c * b; }
+      }
+      if (!rot) break;
+    }
+    const sv = A.map(c => Math.sqrt(dot(c, c))), smax = Math.max(...sv);
+    const coef = new Float64Array(q);
+    let rank = 0;
+    for (let j = 0; j < q; j++) {
+      if (!(sv[j] > cond * smax)) continue;
+      rank++;
+      const w = dot(A[j], yc) / (sv[j] * sv[j]);
+      for (let i = 0; i < q; i++) coef[i] += w * V[j][i];
+    }
+    let b0 = ym;
+    for (let j = 0; j < q; j++) b0 -= coef[j] * cm[j];
+    const predict = x => { let y = b0, p = 1; for (let j = 0; j < q; j++) { p *= x; y += coef[j] * p; } return y; };
+    return { coef, b0, rank, predict };
+  }
+
+  // eval_linreg(degree): curve on XX, fitted training values, MSEs and the two coefficient norms.
+  // coef_ has degree + 1 entries in sklearn (the bias column gets weight 0), so P = degree + 1.
+  function evalLinreg(D, degree, cond) {
+    const m = fitPoly(degree, D.Xtrain, D.Ytrain, cond);
+    const mse = (X, Y) => mean(X.map((x, i) => (Y[i] - m.predict(x)) ** 2));
+    const P = degree + 1;
+    let a1 = 0, a2 = 0;
+    for (const c of m.coef) { a1 += Math.abs(c); a2 += c * c; }
+    return { yyhat: XX.map(m.predict), Yhat: D.Xtrain.map(m.predict), MSEtrain: mse(D.Xtrain, D.Ytrain), MSEval: mse(D.Xval, D.Yval),
+             L1: a1 / P, L2: Math.sqrt(a2 / P), rank: m.rank };
+  }
+
+  // ------------------------------------------------------------- options
+  // URL options
+  //   ?cond=1e-6   singular-value cutoff of LinearRegression. Default: machine epsilon (scipy's default, what sklearn < 1.7
+  //                used, and what the 0-200 coefficient axis of the python figure was made for). sklearn >= 1.7 uses 1e-6,
+  //                which keeps the polynomial coefficients tiny from degree ~12 on.
+  //   ?seed=42  ?degree=1  ?values=1 (print the numbers above the bars)
+  //   ?ratio=4:3 | 16:10   ?title=0
+  const condP = parseFloat(params.get('cond'));
+  const COND = Number.isFinite(condP) && condP >= 0 ? condP : EPS;
+  const seedP = params.get('seed');
+  const SEED = /^\d+$/.test(seedP || '') ? Number(seedP) % 4294967296 : 42;
+  const SHOWVALS = params.get('values') === '1';
+  const DMAX = 22;
+  const degP = parseInt(params.get('degree'), 10);
+
+  const D = genData(SEED);
+  const S = { deg: Number.isFinite(degP) ? Math.max(1, Math.min(DMAX, degP)) : 1 };
+  const cache = new Map();
+  const fitFor = d => { if (!cache.has(d)) cache.set(d, evalLinreg(D, d, COND)); return cache.get(d); };
+
+  const COL = { err: '#ff0000', model: '#0000ff', data: '#ff00ff', coef: '#0000ff', perf: '#008000' };   // matplotlib red, blue, magenta, blue, green
+  const f1 = v => v.toFixed(1);
+  const geo = {};
+
+  // ---------------------------------------------------------------- top panel
+  // y values of the high-degree fits reach 1e10, far outside the +-2 window: cut the polyline against the window
+  // ourselves (what matplotlib's path clipping does) rather than handing huge coordinates to the renderer
+  function clipped(xs, ys, lo, hi, X, Y) {
+    let d = '', open = false;
+    for (let i = 0; i + 1 < xs.length; i++) {
+      const y0 = ys[i], y1 = ys[i + 1];
+      if (!Number.isFinite(y0) || !Number.isFinite(y1)) { open = false; continue; }
+      let t0 = 0, t1 = 1;
+      if (y0 === y1) { if (y0 < lo || y0 > hi) { open = false; continue; } }
+      else {
+        const a = (lo - y0) / (y1 - y0), b = (hi - y0) / (y1 - y0);
+        t0 = Math.max(0, Math.min(a, b)); t1 = Math.min(1, Math.max(a, b));
+        if (t0 >= t1) { open = false; continue; }
+      }
+      const xa = xs[i] + t0 * (xs[i + 1] - xs[i]), ya = y0 + t0 * (y1 - y0);
+      const xb = xs[i] + t1 * (xs[i + 1] - xs[i]), yb = y0 + t1 * (y1 - y0);
+      if (!open || t0 > 0) d += `M${f1(X(xa))} ${f1(Y(ya))}`;
+      d += `L${f1(X(xb))} ${f1(Y(yb))}`;
+      open = t1 === 1;
+    }
+    return d;
+  }
+
+  function drawTop(r) {
+    const host = $('top'), svg = $('sTop');
+    const W = host.clientWidth, H = host.clientHeight;
+    if (!W || !H) return;
+    const mx = 26, my = 14, aw = W - 2 * mx, ah = H - 2 * my;
+    const X = x => mx + (x - XMIN) / (XMAX - XMIN) * aw, Y = y => my + (YMAX - y) / (YMAX - YMIN) * ah;
+    svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const pad = 2.5 * 6 / ah * (YMAX - YMIN);                    // let the stroke ends run past the window; the clip crops them
+    const lo = YMIN - pad, hi = YMAX + pad;
+    const cl = y => Math.max(lo, Math.min(hi, y));
+
+    let s = `<defs><clipPath id="clipTop"><rect x="${mx}" y="${my}" width="${aw}" height="${ah}"/></clipPath></defs><g clip-path="url(#clipTop)">`;
+    // error lines (red), fitted curve (blue), fitted values at the training x (blue dots), the data (magenta dots on top)
+    let e = '';
+    D.Xtrain.forEach((x, i) => {
+      const a = r.Yhat[i], b = D.Ytrain[i];
+      if (!Number.isFinite(a) || (a > hi && b > hi) || (a < lo && b < lo)) return;
+      e += `M${f1(X(x))} ${f1(Y(cl(a)))}V${f1(Y(cl(b)))}`;
+    });
+    s += `<path d="${e}" stroke="${COL.err}" stroke-width="3" fill="none"/>`;
+    s += `<path d="${clipped(XX, r.yyhat, lo, hi, X, Y)}" stroke="${COL.model}" stroke-width="6.5" fill="none" stroke-linejoin="round"/>`;
+    let dots = '';
+    D.Xtrain.forEach((x, i) => { const y = r.Yhat[i]; if (y > lo && y < hi) dots += `<circle cx="${f1(X(x))}" cy="${f1(Y(y))}" r="11.5"/>`; });
+    s += `<g fill="${COL.model}">${dots}</g>`;
+    dots = '';
+    D.Xtrain.forEach((x, i) => { dots += `<circle cx="${f1(X(x))}" cy="${f1(Y(D.Ytrain[i]))}" r="11.5"/>`; });
+    s += `<g fill="${COL.data}">${dots}</g></g>`;
+    // axes through the origin and the letters x, y
+    s += `<path d="M${f1(mx)} ${f1(Y(0))}H${f1(mx + aw)}M${f1(X(0))} ${f1(my)}V${f1(my + ah)}" stroke="#000" stroke-width="2.5" fill="none"/>`;
+    s += `<text x="${f1(mx + aw - 6)}" y="${f1(Y(0) - 8)}" text-anchor="end" font-size="64" fill="#000">x</text>`;
+    s += `<text x="${f1(mx + 0.48 * aw)}" y="${f1(my + 38)}" text-anchor="end" font-size="64" fill="#000">y</text>`;
+    svg.innerHTML = s;
+  }
+
+  // ---------------------------------------------------------------- bar charts
+  // two bars of width 0.3 at x = 0 and 1 on an x axis that runs from -0.215 to 1.215 (matplotlib's automatic limits),
+  // y from 0 to ymax; bars taller than ymax are cut off by the axes, as in matplotlib
+  const fmt3 = v => !Number.isFinite(v) ? 'nan'
+    : (v !== 0 && (Math.abs(v) < 1e-3 || Math.abs(v) >= 1e4)) ? v.toExponential(2).replace('e+', 'e').replace(/\.?0+e/, 'e')
+    : String(+v.toPrecision(3));
+  function drawBars(hostId, svgId, lblId, vals, ymax, color, key) {
+    const host = $(hostId), svg = $(svgId);
+    const W = host.clientWidth, H = host.clientHeight;
+    if (!W || !H) return;
+    const mx = 20, top = SHOWVALS ? 44 : 14, base = H - 3, ph = base - top, aw = W - 2 * mx;
+    svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const cxs = [mx + 0.15 * aw, mx + 0.85 * aw], bw = 0.21 * aw;
+    let s = '';
+    vals.forEach((v, i) => {
+      const h = Number.isFinite(v) ? Math.max(0, Math.min(v, ymax)) / ymax * ph : 0;
+      s += `<rect x="${f1(cxs[i] - bw / 2)}" y="${f1(base - h)}" width="${f1(bw)}" height="${f1(h)}" fill="${color}" data-v="${v}"/>`;
+      if (SHOWVALS) s += `<text x="${f1(cxs[i])}" y="${f1(Math.max(top - 8, base - h - 8))}" text-anchor="middle" font-size="30" fill="#5d6570" style="font-family:system-ui,sans-serif">${v > ymax ? '&#9650; ' : ''}${fmt3(v)}</text>`;
+    });
+    s += `<path d="M${f1(mx)} ${f1(base)}H${f1(mx + aw)}" stroke="#000" stroke-width="2.5" fill="none"/>`;
+    svg.innerHTML = s;
+    geo[key] = { top, base, ph };
+    // category labels below the baseline at the bar centres
+    [...$(lblId).children].forEach((el, i) => { el.style.left = f1(cxs[i]) + 'px'; });
+  }
+
+  function draw() {
+    const r = fitFor(S.deg);
+    drawTop(r);
+    drawBars('bCoef', 'sCoef', 'lCoef', [r.L1, r.L2], 200, COL.coef, 'coef');
+    drawBars('bPerf', 'sPerf', 'lPerf', [r.MSEtrain, r.MSEval], 0.4, COL.perf, 'perf');
+  }
+
+  // --------------------------------------------------------------- slider
+  const lab = () => { $('lDeg').textContent = `degree = ${S.deg}`; };
+  $('sDeg').value = S.deg;
+  $('sDeg').addEventListener('input', e => { S.deg = +e.target.value; lab(); draw(); });
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  const ro = new ResizeObserver(draw);
+  ro.observe($('top')); ro.observe($('bCoef')); ro.observe($('bPerf'));
+
+  // exposed for testing
+  window.of = { S, D, COND, geo, draw, fitFor };
+
+  fit();
+  lab();
+  draw();
+})();
+</script>
+</body>
+</html>
