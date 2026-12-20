@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How z = θ₀ + θ₁x Shapes the Sigmoid Curve</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+
+  /* Computer Modern / Latin Modern look for the maths */
+  .math, svg text.m {
+    font-family: "Latin Modern Math", "CMU Serif", "STIX Two Math", "Cambria Math", "Times New Roman", Times, serif;
+    font-style: normal; font-weight: 400; letter-spacing: 0.01em;
+  }
+  .math var { font-style: italic; font-family: inherit; }
+  .math sup { font-size: 0.72em; line-height: 0; }
+  .math sub { font-size: 0.72em; line-height: 0; }
+  .math sup sub { font-size: 0.86em; }
+  .frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 5px; font-size: 0.9em; line-height: 1.1; }
+  .frac > span:first-child { border-bottom: 2px solid currentColor; padding: 0 6px 2px; }
+  .frac > span:last-child { padding: 7px 6px 0; }
+
+  /* ---------- heading ---------- */
+  .head { display: flex; flex-direction: column; gap: 4px; }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  h1 .math { font-size: 1.1em; font-weight: 400; margin-right: 0.12em; }
+  .sub { font-size: 30px; color: var(--muted); margin: 0; line-height: 1.3; }
+  .sub .math { font-size: 1.12em; color: var(--ink); }
+  .narrow h1 { font-size: 40px; }
+  .narrow .sub { font-size: 26px; }
+
+  /* ---------- legend ---------- */
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 40px; padding: 18px 32px; }
+  .li { display: flex; align-items: center; gap: 18px; font-size: 28px; white-space: nowrap; line-height: 1.25; }
+  .li .math { font-size: 1.1em; color: var(--ink); }
+  .li svg { flex: none; width: 76px; height: 16px; }
+  .li .tag { font-weight: 600; }
+  .li .note { color: var(--muted); }
+  .narrow .legend { padding: 14px 26px; gap: 10px 30px; }
+  .narrow .li { font-size: 24px; gap: 14px; }
+  .narrow .li svg { width: 60px; }
+  .xnarrow .legend { grid-template-columns: 1fr; }
+
+  /* ---------- plot ---------- */
+  .plot { flex: 1 1 0; min-height: 0; overflow: hidden; }
+  .pa { position: relative; width: 100%; height: 100%; }
+  .pa svg { position: absolute; left: 0; top: 0; display: block; touch-action: none; }
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: var(--ink); }
+  .tip {
+    position: absolute; pointer-events: none; display: none; z-index: 5;
+    background: rgba(255, 255, 255, 0.97); border: 1px solid #cbd5e1; border-radius: 12px;
+    padding: 12px 20px; font-size: 26px; line-height: 1.6; white-space: nowrap;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.10);
+  }
+  .tip .math { font-size: 1.08em; }
+  .tip .dot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; margin-right: 10px; vertical-align: -1px; }
+  .narrow .tip { font-size: 23px; padding: 10px 16px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <div class="head">
+    <h1>How <span class="math"><var>z</var> = <var>&theta;</var><sub>0</sub> + <var>&theta;</var><sub>1</sub><var>x</var></span> Shapes the Sigmoid Curve</h1>
+    <p class="sub">Effect of weight (<span class="math"><var>&theta;</var><sub>1</sub></span>) and bias (<span class="math"><var>&theta;</var><sub>0</sub></span>) on <span class="math">&sigma;(<var>z</var>) = <span class="frac"><span>1</span><span>1 + <var>e</var><sup>&minus;(<var>&theta;</var><sub>0</sub> + <var>&theta;</var><sub>1</sub><var>x</var>)</sup></span></span></span></p>
+  </div>
+
+  <section class="card legend" id="legend"></section>
+
+  <section class="card plot">
+    <div class="pa" id="pa">
+      <svg id="plot" role="img" aria-label="Sigmoid curves for z = x, z = 4x, z = x minus 2 and z = minus x, plotted for x from minus 6 to 6"></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const sig = z => 1 / (1 + Math.exp(-z));
+  const U = s => s.replace(/-/g, '\u2212');
+
+  // The four curves of the original slide (same colours, same order of drawing)
+  const CURVES = [
+    { c: '#1a73e8', w: 6,   f: x => sig(x),     tag: 'Baseline: ',        eq: '<var>z</var> = <var>x</var>',                note: ' (<span class="math"><var>&theta;</var><sub>0</sub> = 0, <var>&theta;</var><sub>1</sub> = 1</span>)' },
+    { c: '#d93025', w: 5.5, f: x => sig(4 * x), tag: 'Larger Weight: ',   eq: '<var>z</var> = 4<var>x</var>',               note: ' (Steeper slope)' },
+    { c: '#188038', w: 5.5, f: x => sig(x - 2), tag: 'Shifted Bias: ',    eq: '<var>z</var> = <var>x</var> &minus; 2',       note: ' (Shifts right to <span class="math"><var>x</var> = 2</span>)' },
+    { c: '#9334e6', w: 5.5, f: x => sig(-x),    tag: 'Negative Weight: ', eq: '<var>z</var> = &minus;<var>x</var>',          note: ' (Flips direction)', dash: '14,9' },
+  ];
+  const XMIN = -6, XMAX = 6, YMIN = -0.05, YMAX = 1.05, NPTS = 481;
+
+  // ------------------------------------------------------------- legend
+  $('legend').innerHTML = CURVES.map(k =>
+    `<div class="li"><svg viewBox="0 0 76 16" aria-hidden="true"><line x1="4" y1="8" x2="72" y2="8" stroke="${k.c}" stroke-width="7" stroke-linecap="round"${k.dash ? ' stroke-dasharray="14,9"' : ''}/></svg>` +
+    `<span><span class="tag">${k.tag}</span><span class="math">${k.eq}</span><span class="note">${k.note}</span></span></div>`).join('');
+
+  // ---------------------------------------------------------------- drawing
+  const pa = $('pa'), svg = $('plot'), tip = $('tip');
+  const stage = $('stage');
+  const f1 = v => v.toFixed(1), f2 = v => v.toFixed(2);
+  let G = null;                                                      // geometry of the last draw (used by the hover handler)
+
+  function draw() {
+    const W = pa.clientWidth, H = pa.clientHeight;
+    if (!W || !H) return;
+    const K = stage.classList.contains('narrow') ? 0.9 : 1;
+    const mL = 128 * K, mR = 48, mT = 30, mB = 98 * K;
+    const pw = W - mL - mR, ph = H - mT - mB;
+    const X = x => mL + (x - XMIN) / (XMAX - XMIN) * pw, Y = y => mT + (YMAX - y) / (YMAX - YMIN) * ph;
+    G = { W, H, mL, mT, pw, ph, X, Y, K };
+    svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+    const fsT = 26 * K, fsA = 30 * K, fsN = 26 * K;
+    let s = `<rect id="frame" x="${f1(mL)}" y="${f1(mT)}" width="${f1(pw)}" height="${f1(ph)}" fill="#fff" stroke="#94a3b8" stroke-width="2"/>`;
+    // grid and tick labels
+    for (let i = XMIN; i <= XMAX; i++) {
+      const x = X(i);
+      s += `<line x1="${f2(x)}" y1="${f1(mT)}" x2="${f2(x)}" y2="${f1(mT + ph)}" stroke="${i === 0 ? '#cbd5e1' : '#e2e8f0'}" stroke-width="${i === 0 ? 2.5 : 1.5}"/>`;
+      s += `<text class="m" x="${f2(x)}" y="${f1(mT + ph + 14 + fsT * 0.95)}" text-anchor="middle" font-size="${f1(fsT)}">${U(String(i))}</text>`;
+    }
+    for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+      const y = Y(v);
+      s += `<line x1="${f1(mL)}" y1="${f2(y)}" x2="${f1(mL + pw)}" y2="${f2(y)}" stroke="${v === 0 ? '#cbd5e1' : '#e2e8f0'}" stroke-width="${v === 0 ? 2.5 : 1.5}"/>`;
+      s += `<text class="m" x="${f1(mL - 14)}" y="${f2(y + fsT * 0.34)}" text-anchor="end" font-size="${f1(fsT)}">${v.toFixed(2)}</text>`;
+    }
+    // decision boundary
+    const yb = Y(0.5);
+    s += `<line x1="${f1(mL)}" y1="${f2(yb)}" x2="${f1(mL + pw)}" y2="${f2(yb)}" stroke="#475569" stroke-width="3" stroke-dasharray="11,8"/>`;
+    s += `<text x="${f1(mL + 22)}" y="${f2(yb - 16)}" font-size="${f1(fsN)}" font-weight="500" style="fill:#334155">Decision Boundary (<tspan class="m" style="font-size:1.08em"><tspan font-style="italic">y</tspan>&prime; = 0.5</tspan>)</text>`;
+    // the four curves
+    for (const k of CURVES) {
+      let d = '';
+      for (let i = 0; i < NPTS; i++) {
+        const x = XMIN + (XMAX - XMIN) * i / (NPTS - 1);
+        d += (i ? 'L' : 'M') + f2(X(x)) + ' ' + f2(Y(k.f(x)));
+      }
+      s += `<path class="curve" d="${d}" fill="none" stroke="${k.c}" stroke-width="${f1(k.w * K)}" stroke-linecap="round" stroke-linejoin="round"${k.dash ? ` stroke-dasharray="${k.dash}"` : ''}/>`;
+    }
+    // the two marked points at sigma = 0.5, each with a label box
+    const lw = 116 * K, lh = 40 * K, fl = 25 * K;
+    for (const [px, side, lab] of [[0, -1, '(0, 0.5)'], [2, 1, '(2, 0.5)']]) {
+      const cx = X(px), cy = Y(0.5);
+      s += `<circle class="pt" cx="${f2(cx)}" cy="${f2(cy)}" r="${f1(10 * K)}" fill="#fff" stroke="#0f172a" stroke-width="3.5"/><circle cx="${f2(cx)}" cy="${f2(cy)}" r="${f1(4.6 * K)}" fill="#0f172a"/>`;
+      const rx = side < 0 ? cx - 14 - lw : cx + 14, ry = cy - 12 - lh;
+      s += `<rect class="lb" x="${f1(rx)}" y="${f1(ry)}" width="${f1(lw)}" height="${f1(lh)}" rx="7" fill="#fff" fill-opacity="0.92" stroke="#cbd5e1" stroke-width="1.5"/>`;
+      s += `<text class="m" x="${f1(rx + lw / 2)}" y="${f1(ry + lh * 0.7)}" text-anchor="middle" font-size="${f1(fl)}">${lab}</text>`;
+    }
+    // axis titles
+    s += `<text x="${f1(mL + pw / 2)}" y="${f1(H - 16 * K)}" text-anchor="middle" font-size="${f1(fsA)}" font-weight="500">Input Feature (<tspan class="m" font-style="italic" style="font-size:1.12em">x</tspan>)</text>`;
+    const yx = 40 * K, yy = mT + ph / 2;
+    s += `<text x="${f1(yx)}" y="${f1(yy)}" text-anchor="middle" font-size="${f1(fsA)}" font-weight="500" transform="rotate(-90 ${f1(yx)} ${f1(yy)})">Predicted Probability <tspan class="m" style="font-size:1.12em"><tspan font-style="italic">y</tspan>&prime;</tspan></text>`;
+    s += `<line id="hoverLine" x1="0" y1="${f1(mT)}" x2="0" y2="${f1(mT + ph)}" stroke="#64748b" stroke-width="2" stroke-dasharray="5,5" visibility="hidden"/>`;
+    svg.innerHTML = s;
+  }
+
+  // ------------------------------------------------------------------ hover
+  function hide() { const h = $('hoverLine'); if (h) h.setAttribute('visibility', 'hidden'); tip.style.display = 'none'; }
+  function hover(e) {
+    if (!G) return;
+    const r = svg.getBoundingClientRect(), sc = G.W / r.width;            // stage is scaled with a CSS transform: convert to the svg's own pixels
+    const sx = (e.clientX - r.left) * sc, sy = (e.clientY - r.top) * sc;
+    if (sx < G.mL || sx > G.mL + G.pw) { hide(); return; }
+    const x = XMIN + (sx - G.mL) / G.pw * (XMAX - XMIN);
+    const h = $('hoverLine'); h.setAttribute('x1', f2(sx)); h.setAttribute('x2', f2(sx)); h.setAttribute('visibility', 'visible');
+    tip.innerHTML = `<span class="math"><var>x</var> = ${U(x.toFixed(2))}</span>` +
+      CURVES.map(k => `<br><span class="dot" style="background:${k.c}"></span><span class="math">${k.eq}: <strong>${k.f(x).toFixed(3)}</strong></span>`).join('');
+    tip.style.display = 'block';
+    let left = sx + 28; if (left + tip.offsetWidth > G.W - 8) left = sx - 28 - tip.offsetWidth;
+    tip.style.left = Math.max(8, left) + 'px';
+    tip.style.top = Math.max(8, Math.min(G.H - tip.offsetHeight - 8, sy - 60)) + 'px';
+  }
+  svg.addEventListener('pointermove', hover);
+  svg.addEventListener('pointerleave', hide);
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  stage.classList.toggle('xnarrow', SW < 1500);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+  new ResizeObserver(draw).observe(pa);
+
+  // exposed for testing
+  window.sg = { draw, sig, CURVES, geom: () => G, XMIN, XMAX, YMIN, YMAX };
+
+  fit();
+  draw();
+})();
+</script>
+</body>
+</html>
