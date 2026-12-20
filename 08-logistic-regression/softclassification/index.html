@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soft classification</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --accent: #1f77b4;
+    --thumb: #2b2f36;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+  .body { flex: 1 1 0; min-height: 0; display: flex; gap: 20px; }
+
+  /* ---------- plot ---------- */
+  .plot { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .pa { position: relative; width: 100%; height: 100%; }
+  .pa svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; overflow: visible; }
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #000; }
+
+  /* ---------- right-hand column ---------- */
+  .side { flex: none; width: 480px; padding: 18px 34px 22px; display: flex; flex-direction: column; gap: 22px; min-height: 0; overflow: hidden; }
+  .narrow .side { width: 380px; padding: 12px 22px 16px; gap: 14px; }
+  .grp { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .narrow .grp { gap: 9px; }
+  .grp h2 {
+    margin: 0; font-size: 24px; font-weight: 600; color: var(--muted);
+    letter-spacing: 0.03em; white-space: nowrap; min-height: 34px; display: flex; align-items: center;
+  }
+  .narrow .grp h2 { font-size: 20px; min-height: 28px; }
+  .srow { display: grid; grid-template-columns: 200px 1fr; align-items: center; column-gap: 14px; }
+  .narrow .srow { grid-template-columns: 160px 1fr; column-gap: 10px; }
+  .vlabel { font-size: 32px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .narrow .vlabel { font-size: 26px; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 40px; margin: 0; background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 34px; height: 34px; margin-top: -12px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+  .narrow input[type="range"] { height: 34px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>Soft classification</h1>
+
+  <div class="body">
+    <section class="card plot">
+      <div class="pa" id="pa">
+        <svg id="plot" role="img" aria-label="Soft classification: a sigmoid with the two classes and the threshold tau; below it the counts TP, FN, TN and FP and the accuracy as the threshold moves" preserveAspectRatio="none"></svg>
+      </div>
+    </section>
+
+    <aside class="card side">
+      <section class="grp">
+        <h2>Threshold</h2>
+        <div class="srow">
+          <div class="vlabel" id="lt"></div>
+          <input type="range" id="st" min="0" max="100" step="1" aria-label="Threshold tau">
+        </div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // ------------------------------------------------------------- the data
+  // 40 positives and 40 negatives on the x axis, and the model p(x) = sigmoid(W_SIG * x + B_SIG).
+  // The app's own numbers were not available: both lists were read back from the lecture screenshot (marker positions, plus the four count curves
+  // that pin down how many markers sit between neighbouring thresholds), so every curve, count and the accuracy match that screenshot.
+  const DATA = {"pos":[-0.9626,-0.7932,-0.6839,-0.5309,-0.4271,-0.3669,0.0076,0.0593,0.0593,0.1139,0.3544,0.4418,0.4418,0.4418,0.5566,0.5566,0.6385,0.6385,0.7041,0.7041,0.7587,0.8025,1.256,1.2833,1.4199,1.4199,1.4199,1.4791,1.5019,1.6768,1.7533,1.7533,1.8134,1.9063,2.0484,2.2325,2.2997,2.3752,2.5675,3.8735],"neg":[-2.2795,-2.2795,-2.2795,-1.9298,-1.8806,-1.815,-1.6839,-1.5746,-1.5746,-1.52,-1.52,-1.3833,-1.2577,-1.1429,-1.1429,-1.0008,-0.8096,-0.5036,-0.5036,-0.438,-0.3451,-0.2522,-0.2522,-0.2522,-0.2522,-0.2522,-0.0883,-0.0555,-0.0278,0.1522,0.1522,0.1522,0.2178,0.3216,0.4418,0.5893,0.8352,1.0921,1.1303,1.6494]};
+  const W_SIG = 2, B_SIG = 0;
+  const POS = DATA.pos, NEG = DATA.neg, NPOS = POS.length, NNEG = NEG.length, NALL = NPOS + NNEG;
+  const sigmoid = x => 1 / (1 + Math.exp(-(W_SIG * x + B_SIG)));
+
+  // thresholds: 50 evenly spaced points over the x range, which is the data range plus 10 % on each side
+  const NG = 50;
+  const xmin = Math.min(...POS, ...NEG), xmax = Math.max(...POS, ...NEG), xr = xmax - xmin;
+  const X0 = xmin - 0.1 * xr, X1 = xmax + 0.1 * xr;
+  const GRID = Array.from({ length: NG }, (_, k) => X0 + k * (X1 - X0) / (NG - 1));
+
+  // a sample is called positive when p(x) >= tau, i.e. when x >= thr(tau)
+  const thr = tau => tau <= 0 ? -Infinity : tau >= 1 ? Infinity : (Math.log(tau / (1 - tau)) - B_SIG) / W_SIG;
+  const counts = t => {
+    let tp = 0, fp = 0;
+    for (const x of POS) if (x >= t) tp++;
+    for (const x of NEG) if (x >= t) fp++;
+    return { TP: tp, FN: NPOS - tp, FP: fp, TN: NNEG - fp };
+  };
+  const CURVE = GRID.map(counts);
+  const ACC = CURVE.map(c => (c.TP + c.TN) / NALL);
+  const KBEST = ACC.indexOf(Math.max(...ACC));                                   // first maximum, as np.argmax
+
+  // ------------------------------------------------------------- options
+  //   ?tau=0.3    start value (0..1, step 0.01; default 0.5)
+  //   ?dot=tau    put the blue dot of the accuracy panel at x = tau, as in the lecture screenshot (default: at the threshold, on the curve)
+  //   ?ratio=4:3 | 16:10    slide shape (default 16:9)       ?title=0   hide the heading
+  const tau0 = parseFloat(params.get('tau'));
+  const S = { tau: Number.isFinite(tau0) ? Math.max(0, Math.min(100, Math.round(tau0 * 100))) : 50 };   // percent
+  const DOT_AT_TAU = params.get('dot') === 'tau';
+
+  // colours: matplotlib's basic set, as in the app
+  const COL = { TP: '#008000', FN: '#bf00bf', TN: '#ff0000', FP: '#00bfbf', ACC: '#0000ff', SIG: '#0000ff', TAU: '#800080', FRAME: '#808080', GRAYLINE: '#999999' };
+  const U = s => s.replace(/-/g, '\u2212');
+  const f1 = v => v.toFixed(1), f2 = v => v.toFixed(2);
+  // Python's "{:.2f}" rounds exact ties (0.125, 0.375, 0.625, 0.875) to even, JavaScript's toFixed rounds them up: 0.625 -> 0.62 in the app
+  const py2 = v => {
+    if (Number.isInteger(v * 8) && Math.round(v * 1000) % 10 === 5) { const n = Math.floor(v * 100); return ((n % 2 ? n + 1 : n) / 100).toFixed(2); }
+    return v.toFixed(2);
+  };
+
+  // ---------------------------------------------------------------- drawing
+  const svg = $('plot'), pa = $('pa');
+  const mctx = document.createElement('canvas').getContext('2d');
+  const textW = (t, size) => { mctx.font = `${size}px ${getComputedStyle(svg).fontFamily}`; return mctx.measureText(t).width; };
+
+  // layout in slide pixels, like a matplotlib figure with three stacked axes sharing the x range
+  const L = {};
+  function layout() {
+    const W = pa.clientWidth, H = pa.clientHeight;
+    const s = Math.max(0.78, Math.min(1, W / 1240));
+    const mL = Math.round(88 * s), mR = Math.round(34 * s), mT = Math.round(28 * s), mB = Math.round(60 * s), gap = Math.round(76 * s);
+    const h = (H - mT - mB - 2 * gap) / 3;
+    Object.assign(L, {
+      W, H, s, mL, mR, h, pw: W - mL - mR, top: [mT, mT + h + gap, mT + 2 * (h + gap)],
+      fTick: 24 * s, fLeg: 26 * s, fTau: 34 * s, lw: 4.2 * s, lwFrame: 1.8 * s, lwGray: 1.8 * s,
+    });
+    L.X = x => mL + (x - X0) / (X1 - X0) * L.pw;
+    L.Y1 = p => L.top[0] + (1.05 - p) / 1.1 * h;                                 // ylim (-0.05, 1.05)
+    L.Y2 = c => L.top[1] + (42 - c) / 44 * h;                                    // counts 0..40 with 5 % margins
+    L.Y3 = a => L.top[2] + (1 - a) * h;                                          // ylim (0, 1)
+  }
+
+  const path = (pts, col, w, extra = '') => `<path d="M${pts.map(p => f1(p[0]) + ' ' + f1(p[1])).join('L')}" fill="none" stroke="${col}" stroke-width="${f2(w)}" stroke-linejoin="round" stroke-linecap="round" ${extra}/>`;
+  const star = (cx, cy, R, r, col) => {
+    const pts = [];
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r : R; pts.push(f1(cx + q * Math.cos(a)) + ',' + f1(cy + q * Math.sin(a))); }
+    return `<polygon points="${pts.join(' ')}" fill="${col}"/>`;
+  };
+
+  const gStatic = document.createElementNS('http://www.w3.org/2000/svg', 'g'), gDyn = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  svg.append(gStatic, gDyn);
+
+  // everything that does not depend on tau
+  function staticSvg() {
+    const { W, H, s, mL, pw, h, top, X, Y1, Y2, Y3, lw } = L;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    let g = `<defs>` + [0, 1, 2].map(i => `<clipPath id="clip${i}"><rect x="${f1(mL)}" y="${f1(top[i])}" width="${f1(pw)}" height="${f1(h)}"/></clipPath>`).join('') + `</defs>`;
+
+    // ---- panel 1: the two classes on the lines y = 1 and y = 0, and the sigmoid
+    for (const p of [0, 1]) g += `<line x1="${f1(mL)}" x2="${f1(mL + pw)}" y1="${f1(Y1(p))}" y2="${f1(Y1(p))}" stroke="${COL.GRAYLINE}" stroke-width="${f2(L.lwGray)}"/>`;
+    const R = 8 * s, A = 10 * s;
+    for (const x of NEG) g += `<circle data-n="neg" cx="${f2(X(x))}" cy="${f2(Y1(0))}" r="${f2(R)}" fill="none" stroke="${COL.TN}" stroke-width="${f2(3 * s)}"/>`;
+    for (const x of POS) g += `<path data-n="pos" d="M${f2(X(x) - A)} ${f2(Y1(1))}H${f2(X(x) + A)}M${f2(X(x))} ${f2(Y1(1) - A)}V${f2(Y1(1) + A)}" fill="none" stroke="${COL.TP}" stroke-width="${f2(3.2 * s)}"/>`;
+    const sig = [];
+    for (let i = 0; i <= 300; i++) { const x = X0 + i * (X1 - X0) / 300; sig.push([X(x), Y1(sigmoid(x))]); }
+    g += path(sig, COL.SIG, lw * 1.05).replace('<path', '<path data-n="sigmoid"');
+
+    // ---- panels 2 and 3: frames, tick labels, curves
+    for (const i of [1, 2]) {
+      g += `<rect x="${f1(mL)}" y="${f1(top[i])}" width="${f1(pw)}" height="${f1(h)}" fill="none" stroke="${COL.FRAME}" stroke-width="${f2(L.lwFrame)}"/>`;
+      for (let v = Math.ceil(X0); v <= X1; v++) g += `<text data-n="xtick${i}" x="${f1(X(v))}" y="${f1(top[i] + h + 10 * s + L.fTick * 0.74)}" font-size="${f1(L.fTick)}" text-anchor="middle">${U(String(v))}</text>`;
+    }
+    const yl = (i, Y, v, t) => `<text data-n="ytick${i}" x="${f1(mL - 12 * s)}" y="${f1(Y(v) + L.fTick * 0.36)}" font-size="${f1(L.fTick)}" text-anchor="end">${t}</text>`;
+    g += yl(1, Y2, 0, '0') + yl(1, Y2, NPOS, String(NPOS)) + yl(2, Y3, 0, '0') + yl(2, Y3, 1, '1');
+    g += `<g clip-path="url(#clip1)">` + ['TP', 'FN', 'TN', 'FP'].map(n => path(GRID.map((x, k) => [X(x), Y2(CURVE[k][n])]), COL[n], lw).replace('<path', `<path data-n="curve${n}"`)).join('') + `</g>`;
+    g += `<g clip-path="url(#clip2)">` + path(GRID.map((x, k) => [X(x), Y3(ACC[k])]), COL.ACC, lw).replace('<path', '<path data-n="curveAcc"') + star(X(GRID[KBEST]), Y3(ACC[KBEST]), 14 * s, 5.6 * s, COL.ACC).replace('<polygon', '<polygon data-n="star"') + `</g>`;
+    gStatic.innerHTML = g;
+  }
+
+  // the part that follows tau
+  function draw() {
+    const { mL, pw, h, top, X, Y1, Y2, Y3, s, fLeg, fTau, lw } = L;
+    const tau = S.tau / 100, t = thr(tau), c = counts(t), acc = (c.TP + c.TN) / NALL;
+    const inside = Number.isFinite(t) && t >= X0 && t <= X1;
+    let g = '';
+
+    // panel 1: the dotted lines at tau and at its x, and the label
+    g += `<g clip-path="url(#clip0)">`;
+    g += `<line data-n="tauline" x1="${f1(mL)}" x2="${f1(mL + pw)}" y1="${f1(Y1(tau))}" y2="${f1(Y1(tau))}" stroke="${COL.TAU}" stroke-width="${f2(3.4 * s)}" stroke-dasharray="0.1 ${f1(7.5 * s)}" stroke-linecap="round"/>`;
+    if (inside) g += `<line data-n="xline" x1="${f2(X(t))}" x2="${f2(X(t))}" y1="${f1(top[0])}" y2="${f1(top[0] + h)}" stroke="${COL.TAU}" stroke-width="${f2(3.4 * s)}" stroke-dasharray="0.1 ${f1(7.5 * s)}" stroke-linecap="round"/>`;
+    g += `</g>`;
+    g += `<text data-n="taulabel" x="${f1(mL + 3 * s)}" y="${f1(Y1(tau) - 11 * s)}" font-size="${f1(fTau)}">tau=${f2(tau)}</text>`;
+
+    // panel 2: dots on the four curves and the legend
+    const D = 9.5 * s;
+    if (inside) {
+      g += `<g clip-path="url(#clip1)">` + ['TP', 'FN', 'TN', 'FP'].map(n => `<circle data-n="dot${n}" cx="${f2(X(t))}" cy="${f2(Y2(c[n]))}" r="${f2(D)}" fill="${COL[n]}"/>`).join('') + `</g>`;
+    }
+    const rows2 = ['TP', 'FN', 'TN', 'FP'].map(n => ({ col: COL[n], text: `${n}=${c[n]}` }));
+    g += legend(rows2, 1);
+
+    // panel 3: the dot at the current threshold and the legend
+    const dx = DOT_AT_TAU ? tau : t;
+    if (DOT_AT_TAU || inside) g += `<g clip-path="url(#clip2)"><circle data-n="dotAcc" cx="${f2(X(dx))}" cy="${f2(Y3(acc))}" r="${f2(D)}" fill="${COL.ACC}"/></g>`;
+    g += legend([{ col: COL.ACC, text: `Acc=${py2(acc)}` }], 2);
+    gDyn.innerHTML = g;
+    return { tau, t, c, acc };
+  }
+
+  // matplotlib-style legend box in the upper right corner of panel i
+  function legend(rows, i) {
+    const { mL, pw, top, s, fLeg } = L;
+    const wText = Math.max(...rows.map(r => textW(r.text, fLeg)));
+    const pad = 14 * s, sample = 56 * s, gapx = 16 * s, rh = fLeg * 1.38;
+    const bw = pad * 2 + sample + gapx + wText, bh = pad * 1.3 + rows.length * rh - rh * 0.1;
+    const bx = mL + pw - 10 * s - bw, by = top[i] + 10 * s;
+    let g = `<g data-n="legend${i}"><rect x="${f1(bx)}" y="${f1(by)}" width="${f1(bw)}" height="${f1(bh)}" rx="${f1(5 * s)}" fill="#fff" fill-opacity="0.88" stroke="#cfcfcf" stroke-width="${f2(1.4 * s)}"/>`;
+    rows.forEach((r, j) => {
+      const cy = by + pad * 0.65 + rh * (j + 0.5);
+      g += `<line x1="${f1(bx + pad)}" x2="${f1(bx + pad + sample)}" y1="${f1(cy)}" y2="${f1(cy)}" stroke="${r.col}" stroke-width="${f2(L.lw)}" stroke-linecap="butt"/>`;
+      g += `<text data-n="legtext" x="${f1(bx + pad + sample + gapx)}" y="${f1(cy + fLeg * 0.36)}" font-size="${f1(fLeg)}">${r.text}</text>`;
+    });
+    return g + '</g>';
+  }
+
+  // --------------------------------------------------------------- controls
+  const lab = () => { $('lt').textContent = `tau = ${f2(S.tau / 100)}`; };
+  const upd = () => { lab(); draw(); };
+  $('st').value = S.tau;
+  $('st').addEventListener('input', e => { S.tau = +e.target.value; upd(); });
+
+  // --------------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    const k = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${k})`;
+  }
+  window.addEventListener('resize', fit);
+
+  // exposed for testing
+  window.sc = { S, draw, counts, thr, GRID, CURVE, ACC, KBEST, DATA, L, X0, X1, sigmoid };
+
+  fit();
+  layout();
+  staticSvg();
+  lab();
+  draw();
+})();
+</script>
+</body>
+</html>
