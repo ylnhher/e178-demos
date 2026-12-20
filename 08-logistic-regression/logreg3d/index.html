@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2D Logistic Regression: 3D Sigmoid Surface</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --accent: #1f77b4;
+    --thumb: #2b2f36;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+
+  /* Computer Modern / Latin Modern look for the maths */
+  .math {
+    font-family: "Latin Modern Math", "CMU Serif", "STIX Two Math", "Cambria Math", "Times New Roman", Times, serif;
+    font-style: normal; font-weight: 400; letter-spacing: 0.01em;
+  }
+  .math var { font-style: italic; font-family: inherit; }
+  .math sup, .math sub { font-size: 0.72em; line-height: 0; }
+  .frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 5px; font-size: 0.9em; line-height: 1.1; }
+  .frac > span:first-child { border-bottom: 2px solid currentColor; padding: 0 6px 2px; }
+  .frac > span:last-child { padding: 7px 6px 0; }
+
+  /* ---------- heading ---------- */
+  .head { display: flex; flex-direction: column; gap: 4px; }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .sub { font-size: 30px; color: var(--muted); margin: 0; line-height: 1.3; }
+  .sub .math { font-size: 1.12em; color: var(--ink); }
+  .narrow h1 { font-size: 40px; }
+  .narrow .sub { font-size: 26px; }
+
+  .body { flex: 1 1 0; min-height: 0; display: flex; gap: 20px; }
+
+  /* ---------- 3D plot ---------- */
+  .plot { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .pa { position: relative; width: 100%; height: 100%; }
+  .pa canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  .pa canvas.drag { cursor: grabbing; }
+  .legend {
+    position: absolute; left: 18px; top: 18px; display: flex; flex-direction: row; align-items: center; gap: 36px;
+    padding: 10px 24px 10px 20px; font-size: 27px; line-height: 1.2; white-space: nowrap;
+    background: rgba(255, 255, 255, 0.92); border: 1px solid var(--border); border-radius: 14px; pointer-events: none;
+  }
+  .legend .li { display: flex; align-items: center; gap: 12px; }
+  .legend .math { font-size: 1.08em; }
+  .legend .dot { width: 20px; height: 20px; border-radius: 50%; flex: none; }
+  .legend .ln { width: 24px; height: 5px; border-radius: 3px; flex: none; }
+  .narrow .legend { font-size: 21px; padding: 8px 16px 8px 14px; gap: 22px; }
+  .narrow .legend .li { gap: 9px; }
+  .narrow .legend .dot { width: 15px; height: 15px; }
+  .narrow .legend .ln { width: 18px; height: 4px; }
+  .hint {
+    position: absolute; left: 18px; bottom: 16px; font-size: 22px; color: var(--muted);
+    background: rgba(255, 255, 255, 0.92); border: 1px solid var(--border); border-radius: 10px; padding: 6px 14px; pointer-events: none;
+  }
+  .narrow .hint { font-size: 19px; }
+
+  /* ---------- right-hand column ---------- */
+  .side { flex: none; width: 580px; padding: 18px 34px 26px; display: flex; flex-direction: column; justify-content: space-between; gap: 22px; min-height: 0; overflow: hidden; }
+  .narrow .side { width: 460px; padding: 12px 22px 16px; gap: 14px; }
+  .grp { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .grp + .grp { border-top: 1px solid var(--border); padding-top: 20px; }
+  .narrow .grp { gap: 9px; }
+  .narrow .grp + .grp { padding-top: 14px; }
+  .grp h2 {
+    margin: 0; font-size: 24px; font-weight: 600; color: var(--muted);
+    letter-spacing: 0.03em; white-space: nowrap; min-height: 34px; display: flex; align-items: center; gap: 0.3em;
+  }
+  .grp h2 .math { font-size: 1.12em; font-weight: 400; }
+  .narrow .grp h2 { font-size: 20px; min-height: 28px; }
+
+  .srow { display: grid; grid-template-columns: 210px 1fr; align-items: center; column-gap: 14px; }
+  .narrow .srow { grid-template-columns: 170px 1fr; column-gap: 10px; }
+  .vlabel { font-size: 34px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .narrow .vlabel { font-size: 28px; }
+
+  .eq { border: 1px solid var(--border); border-radius: 14px; padding: 12px 18px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .eq .cap { font-size: 24px; color: var(--muted); white-space: nowrap; }
+  .eq .cap .math { font-size: 1.1em; color: var(--ink); }
+  .eq .form { font-size: 32px; white-space: nowrap; }
+  .narrow .eq { padding: 9px 14px 11px; }
+  .narrow .eq .cap { font-size: 20px; }
+  .narrow .eq .form { font-size: 26px; }
+
+  .chk { display: flex; align-items: center; gap: 14px; font-size: 32px; cursor: pointer; user-select: none; white-space: nowrap; line-height: 1.25; }
+  .chk input { width: 32px; height: 32px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
+  .narrow .chk { font-size: 26px; gap: 11px; }
+  .narrow .chk input { width: 26px; height: 26px; }
+
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .btn {
+    font: inherit; font-size: 26px; padding: 13px 8px; border-radius: 14px;
+    border: 1px solid var(--border); background: var(--card); color: var(--ink);
+    cursor: pointer; white-space: nowrap; transition: background 0.12s;
+  }
+  .btn:hover { background: #f1f5f9; }
+  .btn:active { background: #e3ebf4; }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .narrow .btn { font-size: 21px; padding: 10px 6px; }
+  .narrow .btns { gap: 10px; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 40px; margin: 0; background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 34px; height: 34px; margin-top: -12px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+  .narrow input[type="range"] { height: 34px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <div class="head">
+    <h1>2D Logistic Regression: 3D Sigmoid Surface</h1>
+    <p class="sub">Probability ramp <span class="math"><var>P</var>(<var>y</var> = 1 | <var>x</var><sub>1</sub>, <var>x</var><sub>2</sub>) = &sigma;(<var>z</var>) = <span class="frac"><span>1</span><span>1 + <var>e</var><sup>&minus;<var>z</var></sup></span></span>, where <var>z</var> = <var>&theta;</var><sub>0</sub> + <var>&theta;</var><sub>1</sub><var>x</var><sub>1</sub> + <var>&theta;</var><sub>2</sub><var>x</var><sub>2</sub></span></p>
+  </div>
+
+  <div class="body">
+    <section class="card plot">
+      <div class="pa" id="pa">
+        <canvas id="cv" role="img" aria-label="Interactive 3D sigmoid surface of a two-feature logistic regression, with class 0 and class 1 data points, probability contours and the decision boundary"></canvas>
+        <div class="legend" id="legend">
+          <div class="li"><span class="dot" style="background:#f97316"></span><span>Class 0 (<span class="math"><var>y</var> = 0</span>)</span></div>
+          <div class="li"><span class="dot" style="background:#7c3aed"></span><span>Class 1 (<span class="math"><var>y</var> = 1</span>)</span></div>
+          <div class="li"><span class="ln" style="background:#dc2626"></span><span>Boundary (<span class="math"><var>y</var>&prime; = 0.5</span>)</span></div>
+        </div>
+        <div class="hint">Drag to rotate 3D view &bull; Scroll to zoom</div>
+      </div>
+    </section>
+
+    <aside class="card side">
+      <section class="grp">
+        <h2>Bias <span class="math">(<var>&theta;</var><sub>0</sub>)</span> and weights <span class="math">(<var>&theta;</var><sub>1</sub>, <var>&theta;</var><sub>2</sub>)</span></h2>
+        <div class="srow">
+          <div class="vlabel math" id="l0"></div>
+          <input type="range" id="s0" min="-4" max="4" step="0.1" aria-label="Bias theta 0 (shift)">
+        </div>
+        <div class="srow">
+          <div class="vlabel math" id="l1"></div>
+          <input type="range" id="s1" min="-3.5" max="3.5" step="0.1" aria-label="Weight theta 1 (x1 slope)">
+        </div>
+        <div class="srow">
+          <div class="vlabel math" id="l2"></div>
+          <input type="range" id="s2" min="-3.5" max="3.5" step="0.1" aria-label="Weight theta 2 (x2 slope)">
+        </div>
+        <div class="eq">
+          <div class="cap">Decision boundary <span class="math">(<var>y</var>&prime; = 0.5)</span></div>
+          <div class="form math" id="liveEq"></div>
+        </div>
+      </section>
+
+      <section class="grp">
+        <h2>Display options</h2>
+        <label class="chk"><input type="checkbox" id="cCont" checked> Show probability contours</label>
+        <label class="chk"><input type="checkbox" id="cRes" checked> Show residual drop-lines</label>
+      </section>
+
+      <section class="grp">
+        <h2>Camera presets</h2>
+        <div class="btns">
+          <button class="btn" id="v3d">3D perspective</button>
+          <button class="btn" id="vtop">Top-down (2D)</button>
+          <button class="btn" id="vside">Side profile (S)</button>
+          <button class="btn" id="vreset">Reset parameters</button>
+        </div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const MATH = '"Latin Modern Math","CMU Serif","STIX Two Math","Cambria Math","Times New Roman",Times,serif';
+  const SANS = 'system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+
+  // ---------------------------------------------------------------- state
+  // z = s0 + s1*x1 + s2*x2   (s0 = bias, s1/s2 = weights);   y' = sigmoid(z) is the height of the surface
+  const DEF = { s0: 0.4, s1: 1.2, s2: -1.1 };
+  const V3D = { yaw: 1.0, pitch: 0.52, zoom: 1.05 };
+  const S = { ...DEF, ...V3D };
+
+  // Deterministic pseudo-random clusters:
+  // class 0 (orange) upper-left (x1 < 0, x2 > 0) sitting at y = 0, class 1 (purple) lower-right (x1 > 0, x2 < 0) at y = 1
+  function mulberry32(a) {
+    return function () {
+      let t = a += 0x6D2B79F5;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  const rand = mulberry32(42);
+  function randn() {
+    const u = Math.max(1e-6, rand());
+    const v = rand();
+    return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+  }
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const dataPoints = [];
+  for (let i = 0; i < 26; i++) dataPoints.push({ x1: clamp(-1.8 + randn() * 0.78, -3.8, 3.8), x2: clamp( 1.6 + randn() * 0.78, -3.8, 3.8), y: 0 });
+  for (let i = 0; i < 26; i++) dataPoints.push({ x1: clamp( 1.7 + randn() * 0.78, -3.8, 3.8), x2: clamp(-1.6 + randn() * 0.78, -3.8, 3.8), y: 1 });
+
+  const sigmoid = z => z > 30 ? 1 : z < -30 ? 0 : 1 / (1 + Math.exp(-z));
+  const fmt = n => (n < -0.005 ? '\u2212' : '') + Math.abs(n).toFixed(2);
+  const sgn = n => n < -0.005 ? ' \u2212 ' : ' + ';
+
+  // ----------------------------------------------------------- readouts
+  const el = { s0: $('s0'), s1: $('s1'), s2: $('s2') };
+  function readouts() {
+    const sym = i => `<var>\u03b8</var><sub>${i}</sub>`;
+    $('l0').innerHTML = `${sym(0)} = ${fmt(S.s0)}`;
+    $('l1').innerHTML = `${sym(1)} = ${fmt(S.s1)}`;
+    $('l2').innerHTML = `${sym(2)} = ${fmt(S.s2)}`;
+    $('liveEq').innerHTML =
+      `${fmt(S.s0)}${sgn(S.s1)}${Math.abs(S.s1).toFixed(2)}<var>x</var><sub>1</sub>${sgn(S.s2)}${Math.abs(S.s2).toFixed(2)}<var>x</var><sub>2</sub> = 0`;
+  }
+  function syncSliders() { for (const k of ['s0', 's1', 's2']) el[k].value = S[k]; }
+
+  // ------------------------------------------------------------ canvas
+  const pa = $('pa'), cv = $('cv'), ctx = cv.getContext('2d'), stage = $('stage');
+  let K = 1;                                                            // CSS scale of the stage
+
+  function resize() {
+    const W = pa.clientWidth, H = pa.clientHeight;
+    if (!W || !H) return;
+    const r = K * (window.devicePixelRatio || 1);
+    cv.width = Math.max(1, Math.round(W * r));
+    cv.height = Math.max(1, Math.round(H * r));
+    render();
+  }
+
+  // pixels per normalised unit at zoom 1: limited by the height, and by the width (diagonal of the box + room for the y' axis labels)
+  const baseScale = (W, H) => Math.min(H * 0.34, (W / 2 - 84) / 1.48);
+
+  // World (x1, x2 in [-4, 4], height h in [0, 1]) -> screen.
+  // Right-handed: with yaw = 0, x1 runs to the right, x2 runs away from the viewer; at pitch = pi/2 (top-down) x2 points up.
+  function project(x1, x2, h, W, H) {
+    const nx = x1 / 4, ny = x2 / 4, nz = (h - 0.5) * 1.15;
+    const cY = Math.cos(S.yaw), sY = Math.sin(S.yaw);
+    const rx = nx * cY - ny * sY, ry = nx * sY + ny * cY;
+    const cP = Math.cos(S.pitch), sP = Math.sin(S.pitch);
+    const scale = baseScale(W, H) * S.zoom;
+    return {
+      px: W * 0.5 + rx * scale,
+      py: H * 0.53 - (nz * cP + ry * sP) * scale,
+      depth: ry * cP - nz * sP                                           // larger = farther from the camera
+    };
+  }
+
+  // soft orange (y' = 0) -> neutral (0.5) -> soft violet (1)
+  function surfaceColor(h) {
+    let r, g, b;
+    if (h < 0.5) { const t = h * 2; r = 254 * (1 - t) + 241 * t; g = 215 * (1 - t) + 245 * t; b = 170 * (1 - t) + 249 * t; }
+    else { const t = (h - 0.5) * 2; r = 241 * (1 - t) + 196 * t; g = 245 * (1 - t) + 181 * t; b = 249 * (1 - t) + 253 * t; }
+    return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, 0.86)`;
+  }
+
+  // text with a thin white halo so labels stay readable where they cross the surface
+  function haloText(txt, x, y) {
+    ctx.save(); ctx.lineJoin = 'round'; ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.strokeText(txt, x, y); ctx.restore(); ctx.fillText(txt, x, y);
+  }
+  // italic letter + subscript digit (e.g. x_1), centred on (cx, y)
+  function drawSub(ch, sub, cx, y, size) {
+    ctx.textAlign = 'left';
+    ctx.font = `italic ${size}px ${MATH}`;
+    const w1 = ctx.measureText(ch).width;
+    ctx.font = `${size * 0.7}px ${MATH}`;
+    const w2 = ctx.measureText(sub).width;
+    const x0 = cx - (w1 + w2 + 1) / 2;
+    ctx.font = `italic ${size}px ${MATH}`; haloText(ch, x0, y);
+    ctx.font = `${size * 0.7}px ${MATH}`; haloText(sub, x0 + w1 + 1, y + size * 0.24);
+  }
+
+  const N = 28, DMIN = -4, DMAX = 4, STEP = (DMAX - DMIN) / N;
+
+  function render() {
+    const W = pa.clientWidth, H = pa.clientHeight;
+    if (!W || !H) return;
+    const nr = stage.classList.contains('narrow') ? 0.85 : 1;            // size factor for strokes / labels
+    ctx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+
+    // surface vertices
+    const grid = [];
+    for (let i = 0; i <= N; i++) {
+      const row = [], x1 = DMIN + i * STEP;
+      for (let j = 0; j <= N; j++) {
+        const x2 = DMIN + j * STEP, h = sigmoid(S.s0 + S.s1 * x1 + S.s2 * x2), p = project(x1, x2, h, W, H);
+        row.push({ x1, x2, z: h, px: p.px, py: p.py, depth: p.depth });
+      }
+      grid.push(row);
+    }
+
+    // floor grid (y' = 0)
+    ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1.6 * nr;
+    for (let k = -4; k <= 4; k++) {
+      const a1 = project(k, -4, 0, W, H), b1 = project(k, 4, 0, W, H);
+      ctx.beginPath(); ctx.moveTo(a1.px, a1.py); ctx.lineTo(b1.px, b1.py); ctx.stroke();
+      const a2 = project(-4, k, 0, W, H), b2 = project(4, k, 0, W, H);
+      ctx.beginPath(); ctx.moveTo(a2.px, a2.py); ctx.lineTo(b2.px, b2.py); ctx.stroke();
+    }
+
+    // bounding box edges for y' in [0, 1]
+    const corners = [[-4, -4], [4, -4], [4, 4], [-4, 4]];
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2 * nr;
+    for (let c = 0; c < 4; c++) {
+      const [cx, cy] = corners[c], [nx, ny] = corners[(c + 1) % 4];
+      const b1 = project(cx, cy, 0, W, H), b2 = project(nx, ny, 0, W, H), t1 = project(cx, cy, 1, W, H), t2 = project(nx, ny, 1, W, H);
+      ctx.beginPath(); ctx.moveTo(b1.px, b1.py); ctx.lineTo(b2.px, b2.py); ctx.stroke();
+      ctx.beginPath(); ctx.setLineDash([7, 7]);
+      ctx.moveTo(t1.px, t1.py); ctx.lineTo(t2.px, t2.py);
+      ctx.moveTo(b1.px, b1.py); ctx.lineTo(t1.px, t1.py);
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+
+    // surface quads, painter's algorithm (far to near)
+    const quads = [];
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const a = grid[i][j], b = grid[i + 1][j], c = grid[i + 1][j + 1], d = grid[i][j + 1];
+      quads.push({ a, b, c, d, depth: (a.depth + b.depth + c.depth + d.depth) / 4, z: (a.z + b.z + c.z + d.z) / 4 });
+    }
+    quads.sort((p, q) => q.depth - p.depth);
+    ctx.lineWidth = 1.1 * nr; ctx.strokeStyle = 'rgba(100, 116, 139, 0.24)';
+    for (const q of quads) {
+      ctx.beginPath();
+      ctx.moveTo(q.a.px, q.a.py); ctx.lineTo(q.b.px, q.b.py); ctx.lineTo(q.c.px, q.c.py); ctx.lineTo(q.d.px, q.d.py); ctx.closePath();
+      ctx.fillStyle = surfaceColor(q.z); ctx.fill(); ctx.stroke();
+    }
+
+    // iso-probability contours on the surface (red = decision boundary y' = 0.5)
+    if ($('cCont').checked) {
+      for (const lvl of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+        const bnd = Math.abs(lvl - 0.5) < 1e-6;
+        ctx.beginPath();
+        ctx.strokeStyle = bnd ? '#dc2626' : '#475569';
+        ctx.lineWidth = (bnd ? 5.5 : 2.4) * nr;
+        if (!bnd) ctx.setLineDash([9, 7]);
+        for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+          const cell = [grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]], pts = [];
+          for (let e = 0; e < 4; e++) {
+            const a = cell[e], c = cell[(e + 1) % 4];
+            if ((a.z <= lvl && c.z > lvl) || (c.z <= lvl && a.z > lvl)) {
+              const t = (lvl - a.z) / (c.z - a.z);
+              pts.push({ px: a.px + t * (c.px - a.px), py: a.py + t * (c.py - a.py) });
+            }
+          }
+          if (pts.length === 2) { ctx.moveTo(pts[0].px, pts[0].py); ctx.lineTo(pts[1].px, pts[1].py); }
+        }
+        ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+
+    // data points (far to near): residual drop-line, prediction dot on the surface, ground-truth dot at y = 0 or 1
+    const dots = dataPoints.map(d => ({
+      ...d, t: project(d.x1, d.x2, d.y, W, H),
+      p: project(d.x1, d.x2, sigmoid(S.s0 + S.s1 * d.x1 + S.s2 * d.x2), W, H)
+    }));
+    dots.sort((a, b) => b.t.depth - a.t.depth);
+    for (const d of dots) {
+      if ($('cRes').checked) {
+        ctx.beginPath(); ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = d.y === 0 ? 'rgba(234, 88, 12, 0.6)' : 'rgba(124, 58, 237, 0.6)'; ctx.lineWidth = 2.2 * nr;
+        ctx.moveTo(d.t.px, d.t.py); ctx.lineTo(d.p.px, d.p.py); ctx.stroke(); ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(d.p.px, d.p.py, 4.6 * nr, 0, Math.PI * 2); ctx.fillStyle = '#0f172a'; ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(d.t.px, d.t.py, 9.5 * nr, 0, Math.PI * 2);
+      ctx.fillStyle = d.y === 0 ? '#f97316' : '#7c3aed'; ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.6 * nr; ctx.stroke();
+    }
+
+    // axis labels x1, x2
+    ctx.fillStyle = '#0f172a'; ctx.textBaseline = 'alphabetic';
+    const fa = 36 * nr;
+    if (S.pitch > 0.15) {                                                // edge-on (side profile): x1 / x2 are not the screen axes, so no labels
+      const ax1 = project(0, -4.55, 0, W, H), ax2 = project(4.55, 0, 0, W, H);
+      drawSub('x', '1', ax1.px, ax1.py + 8, fa);
+      drawSub('x', '2', ax2.px, ax2.py + 8, fa);
+    }
+
+    // vertical axis y' (probability) at the left-most corner of the box; omitted when it collapses (top-down view)
+    if (Math.cos(S.pitch) * baseScale(W, H) * S.zoom * 1.15 > 60) {
+      let best = null;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const p = project(sx * 4.35, sy * 4.35, 0, W, H);
+        if (!best || p.px < best.p.px) best = { sx, sy, p };
+      }
+      const fy = 27 * nr;
+      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2 * nr; ctx.fillStyle = '#334155';
+      const bot = project(best.sx * 4.35, best.sy * 4.35, 0, W, H), top = project(best.sx * 4.35, best.sy * 4.35, 1, W, H);
+      ctx.beginPath(); ctx.moveTo(bot.px, bot.py); ctx.lineTo(top.px, top.py); ctx.stroke();
+      ctx.font = `${fy}px ${MATH}`; ctx.textAlign = 'right';
+      for (const v of [0, 0.5, 1]) {
+        const p = project(best.sx * 4.35, best.sy * 4.35, v, W, H);
+        ctx.beginPath(); ctx.moveTo(p.px - 8 * nr, p.py); ctx.lineTo(p.px, p.py); ctx.stroke();
+        haloText(String(v), p.px - 14 * nr, p.py + fy * 0.34);
+      }
+      ctx.textAlign = 'center'; ctx.font = `italic ${fa}px ${MATH}`;
+      haloText('y\u2032', top.px - 4, top.py - 22 * nr);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  // ------------------------------------------------- rotate / zoom
+  let drag = null;
+  cv.addEventListener('pointerdown', e => {
+    drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    cv.setPointerCapture(e.pointerId); cv.classList.add('drag');
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.x) / K, dy = (e.clientY - drag.y) / K;      // in stage pixels
+    drag.x = e.clientX; drag.y = e.clientY;
+    S.yaw += dx * 0.006;
+    S.pitch = clamp(S.pitch + dy * 0.006, 0.02, Math.PI * 0.495);
+    render();
+  });
+  const endDrag = () => { drag = null; cv.classList.remove('drag'); };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    S.zoom = clamp(S.zoom - e.deltaY * 0.0008, 0.65, 1.85);
+    render();
+  }, { passive: false });
+
+  // ---------------------------------------------------- controls
+  for (const k of ['s0', 's1', 's2']) el[k].addEventListener('input', () => { S[k] = parseFloat(el[k].value); readouts(); render(); });
+  $('cCont').addEventListener('change', render);
+  $('cRes').addEventListener('change', render);
+
+  const view3D = () => { Object.assign(S, V3D); render(); };
+  const viewTop = () => { S.yaw = 0; S.pitch = Math.PI * 0.495; S.zoom = 1.08; render(); };
+  // camera looks along the decision boundary, so the S-curve along the gradient (s1, s2) is seen edge-on, rising to the right
+  const viewSide = () => {
+    S.yaw = Math.atan2(-S.s2, S.s1); S.pitch = 0.04;
+    // zoom in as far as 1.2 while the box (half-width |cos|+|sin| of the yaw) still leaves room for the y' axis labels
+    const [W, H] = [pa.clientWidth, pa.clientHeight], ext = Math.abs(Math.cos(S.yaw)) + Math.abs(Math.sin(S.yaw));
+    S.zoom = W && H ? clamp((W / 2 - 120) / (ext * baseScale(W, H)), 1.0, 1.2) : 1.2;
+    render();
+  };
+  $('v3d').addEventListener('click', view3D);
+  $('vtop').addEventListener('click', viewTop);
+  $('vside').addEventListener('click', viewSide);
+  $('vreset').addEventListener('click', () => { Object.assign(S, DEF); syncSliders(); readouts(); render(); });
+
+  // --------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  //   ?view=top | side | 3d   -> start in that camera preset
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  function fit() {
+    K = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${K})`;
+    resize();
+  }
+  window.addEventListener('resize', fit);
+  new ResizeObserver(resize).observe(pa);
+
+  // exposed for testing
+  window.lr3 = { S, DEF, project, render, sigmoid, dataPoints, viewTop, view3D, viewSide, size: () => [pa.clientWidth, pa.clientHeight], K: () => K };
+
+  syncSliders(); readouts();
+  const v0 = params.get('view');
+  if (v0 === 'top') viewTop(); else if (v0 === 'side') viewSide();
+  fit();
+})();
+</script>
+</body>
+</html>
