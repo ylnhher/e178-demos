@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decision tree demo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --card: #ffffff;
+    --ink: #1d2025;
+    --muted: #5d6570;
+    --border: #dfe2e7;
+    --accent: #1f77b4;
+    --thumb: #2b2f36;
+    --c0: #e58139;
+    --c1: #399de5;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  /* Fixed-size slide canvas (default 1920x1080 = 16:9). JS scales it to fit the window. */
+  .stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform-origin: center center;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 56px 34px;
+    background: var(--bg);
+  }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+  h1 { font-size: 44px; font-weight: 600; margin: 0; line-height: 1.15; }
+  .narrow h1 { font-size: 40px; }
+
+  .body { flex: 1 1 0; min-height: 0; display: flex; gap: 20px; }
+
+  /* ---------- plot ---------- */
+  .plot { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .pa { width: 100%; height: 100%; }
+  .pa svg { width: 100%; height: 100%; display: block; }
+  .pa svg text { font-family: inherit; }
+
+  /* ---------- right-hand column ---------- */
+  .side { flex: none; width: 660px; padding: 22px 38px 26px; display: flex; flex-direction: column; gap: 26px; min-height: 0; overflow: hidden; }
+  .narrow .side { width: 540px; padding: 16px 28px 20px; gap: 18px; }
+  .grp { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .grp + .grp { border-top: 1px solid var(--border); padding-top: 24px; }
+  .narrow .grp { gap: 13px; }
+  .narrow .grp + .grp { padding-top: 16px; }
+  .grp h2 {
+    margin: 0; font-size: 24px; font-weight: 600; color: var(--muted);
+    letter-spacing: 0.03em; min-height: 34px; display: flex; align-items: center;
+  }
+  .narrow .grp h2 { font-size: 20px; min-height: 28px; }
+
+  .chk { display: flex; align-items: center; gap: 14px; font-size: 34px; cursor: pointer; user-select: none; white-space: nowrap; line-height: 1.25; }
+  .chk input { width: 34px; height: 34px; margin: 0; accent-color: var(--accent); cursor: pointer; flex: none; }
+  .narrow .chk { font-size: 28px; gap: 11px; }
+  .narrow .chk input { width: 28px; height: 28px; }
+
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 18px; font-size: 34px; white-space: nowrap; }
+  .narrow .row { font-size: 28px; gap: 12px; }
+  .ent {
+    width: 190px; font: inherit; font-size: 34px; text-align: right; font-variant-numeric: tabular-nums;
+    padding: 8px 16px; border: 1.5px solid #c3c8d0; border-radius: 12px; background: #fff; color: var(--ink);
+  }
+  .ent:focus { outline: 3px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+  .ent.bad { border-color: #d62728; outline-color: #d62728; background: #fff5f5; }
+  .narrow .ent { width: 150px; font-size: 28px; padding: 6px 12px; }
+
+  .btn {
+    font: inherit; font-size: 32px; font-weight: 500; padding: 14px 20px; border-radius: 14px;
+    border: 1px solid #c3c8d0; background: var(--card); color: var(--ink); cursor: pointer; transition: background 0.12s;
+  }
+  .btn:hover { background: #f1f5f9; }
+  .btn:active { background: #e3ebf4; }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .btn.wide { width: 100%; }
+  .narrow .btn { font-size: 26px; padding: 10px 14px; }
+
+  .seg { display: inline-flex; border: 1.5px solid #c3c8d0; border-radius: 14px; overflow: hidden; flex: none; }
+  .seg button {
+    font: inherit; font-size: 32px; padding: 10px 26px; border: 0; background: var(--card); color: var(--ink); cursor: pointer;
+  }
+  .seg button + button { border-left: 1.5px solid #c3c8d0; }
+  .seg button[aria-checked="true"] { background: var(--thumb); color: #fff; }
+  .seg button:not([aria-checked="true"]):hover { background: #f1f5f9; }
+  .seg button:focus-visible { outline: 3px solid var(--accent); outline-offset: -4px; }
+  .narrow .seg button { font-size: 26px; padding: 8px 18px; }
+
+  .srow { display: grid; grid-template-columns: 250px 1fr; align-items: center; column-gap: 16px; }
+  .narrow .srow { grid-template-columns: 200px 1fr; column-gap: 10px; }
+  .vlabel { font-size: 34px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .narrow .vlabel { font-size: 28px; }
+
+  /* Larger custom slider for projection */
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 40px; margin: 0; background: transparent;
+  }
+  input[type="range"]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; box-sizing: border-box;
+    width: 34px; height: 34px; margin-top: -12px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]::-moz-range-track { height: 10px; border-radius: 5px; background: var(--border); }
+  input[type="range"]::-moz-range-thumb {
+    box-sizing: border-box; width: 34px; height: 34px; border-radius: 50%;
+    background: var(--thumb); border: 4px solid var(--card); box-shadow: 0 0 0 1.5px var(--thumb);
+  }
+  input[type="range"]:focus-visible { outline: 3px solid var(--thumb); outline-offset: 6px; border-radius: 6px; }
+  .narrow input[type="range"] { height: 34px; }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <h1>Decision tree demo</h1>
+
+  <div class="body">
+    <section class="card plot">
+      <div class="pa" id="pa">
+        <svg id="svg" role="img" aria-label="Decision regions of a decision tree on the two-moons data: orange rings are class 0, blue crosses are class 1">
+          <defs><clipPath id="clip"><rect id="clipRect" x="0" y="0" width="10" height="10"/></clipPath></defs>
+          <g clip-path="url(#clip)">
+            <path id="reg0" fill="#e58139" fill-opacity="0.2"/>
+            <path id="reg1" fill="#399de5" fill-opacity="0.2"/>
+            <g id="pts">
+              <path id="pts0" fill="none" stroke="#e58139" stroke-width="4"/>
+              <path id="pts1" fill="none" stroke="#399de5" stroke-width="4" stroke-linecap="butt"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <aside class="card side">
+      <section class="grp">
+        <label class="chk"><input type="checkbox" id="cData" checked> Show data</label>
+      </section>
+
+      <section class="grp">
+        <h2>Data</h2>
+        <label class="row" for="nS"><span>Number of samples</span><input class="ent" id="nS" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label class="row" for="nz"><span>Noise</span><input class="ent" id="nz" type="text" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+        <button class="btn wide" id="resample">Resample</button>
+      </section>
+
+      <section class="grp">
+        <h2>Tree</h2>
+        <div class="row" role="radiogroup" aria-label="Impurity measure">
+          <span>Impurity measure</span>
+          <span class="seg">
+            <button id="gini" role="radio" aria-checked="true">Gini</button>
+            <button id="entropy" role="radio" aria-checked="false">Entropy</button>
+          </span>
+        </div>
+        <div class="srow">
+          <div class="vlabel" id="lDepth"></div>
+          <input type="range" id="depth" min="1" max="20" step="1" value="1" aria-label="Max depth">
+        </div>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const SEED = 31415;
+
+  // Data limits that matplotlib ends up with in the Python app: the contourf grid, np.arange(-2, 2.5, 0.01)
+  const XL = -2, XR = 2.49, YB = -2, YT = 2.49;
+
+  // First data set of the Python app: np.random.seed(31415); make_moons(n_samples=100, noise=0.4)
+  const INIT = {"X":[[-0.26556892311807756,0.574582143013188],[1.2632438875295278,0.39912892847166564],[-1.4939203783003223,0.9129497652251355],[1.668132001915516,-0.0820273495127668],[0.816341104184555,-0.29930878951903217],[2.4508493072230113,-0.04513490090534045],[0.18319635729117026,1.4238225054379976],[-0.719900575089867,1.1001193558264668],[0.7453444180832404,1.0654412124341346],[0.5838199730123825,0.9218295369684403],[-1.0525319663802808,0.6898228258043495],[1.9814941968078486,0.23594050537841413],[0.6060492587874455,0.34519727282988755],[1.8897114250701317,-0.5799900776846278],[1.0091858233355235,-0.37079290047402647],[0.12922438244294832,0.5639346698229212],[0.6960570667371591,-0.10488567832594331],[-1.2018331629711119,0.5009130868688685],[-0.15365820823520387,0.7799406593310941],[-0.7162995215915017,0.9081957742375196],[0.6272337833386834,0.6689619772874359],[0.6336159709235921,-0.617284945058955],[0.3765222405638159,1.077723374723157],[-0.4506598453213954,0.38531465544685045],[-0.21653795795897135,1.3345071861301192],[-1.6934515312592824,0.1750243471471701],[1.6221425830009004,0.3833225503277569],[0.33823344694336455,-0.6199112735020045],[1.6028101756024145,-0.7215827610842123],[0.03776866238407234,1.1246990856959815],[-0.30440337625681246,0.5495800246131577],[0.28547391452858,0.47165036278239797],[-0.09532792530888673,0.6495467795552905],[1.2420331433402585,0.00885850235214658],[-0.22407604482675714,-0.49414987259893806],[1.903254964359971,0.27213459530571016],[0.8636921350456691,-0.2561564335318707],[-0.5182979575804015,0.33890577405633004],[1.4546728820679722,0.46074233709696455],[0.1281271890171436,-0.19211165055257362],[-0.7074660281311914,0.39735049175117776],[0.7448964334751905,-1.1041652244166333],[0.18301084003727497,1.2030622306215855],[0.12070877824364157,-0.39373471823597617],[-0.15373395920534977,-0.09239896382669174],[0.1976305628007268,0.695629685798161],[-1.0931404751244342,0.6750382859558305],[-0.6939137894540152,-0.2231630336643703],[0.2977463694021314,0.6270309048402152],[-1.7012317575657767,0.04221223022079808],[0.44110208951557156,0.2783009537581296],[1.3081933707941156,-0.08680350201565734],[1.0451548561451403,1.0716653014611637],[-0.5137780870652988,1.5985945854015307],[0.27604619103149347,0.7364359550818949],[0.22647932459454873,-0.2405266904457023],[1.8107905320437396,0.8146337430122771],[1.0429677107565438,-0.7798556871429267],[0.3074493039612223,0.20629414958657621],[-1.126832081708179,-0.05353446362928241],[1.9517360293491415,-0.2810801891240439],[1.8313413320563374,-0.3167844576433866],[-0.060086306835093195,0.5304656231681177],[1.3266341324669284,-0.6352009339918467],[-0.1763137315833066,0.5031402823897024],[1.236332360681176,-0.30743532876583823],[1.3459723056057782,-1.09988031104699],[0.8820562313824596,0.16308022118325616],[0.809006595499268,-0.20411391829516756],[0.3607915899729611,0.1941325657855102],[1.6639026326029511,-0.4109955483868662],[0.5670136338823994,-0.3282401154218459],[0.4848038413181118,1.1583601065763032],[1.1467719581415448,0.6035291930205842],[2.4506262181052287,-0.1563842717570984],[0.9657665771970632,-0.20357164230927743],[2.431305541498296,-0.5132243972753703],[0.4110370014504578,0.7333484596199492],[1.2220579256111626,0.06347346982037852],[0.2667367354286833,0.17644717213780436],[1.718834971754021,0.15371088040457714],[-0.34331308525848114,0.8544095491265784],[0.7609481123949584,-1.0811218457066571],[0.30604299143507857,0.9516030910614734],[0.688117252404782,0.08297296857391354],[1.1373509867756892,-1.369188937976273],[0.550245960797902,0.7515488853293792],[0.22623670254424788,-0.08391000785931395],[-1.128976600041351,1.1005697887769186],[1.6851807707406796,0.13987789612945128],[1.8153706200937059,0.7641365262169708],[1.2670809227684685,1.002276109083875],[1.6201981920113258,0.24803981099071404],[-0.6821391059713506,0.9134888638304792],[2.2585672190218347,0.5908992191438374],[0.9663190525604519,-0.1984165239060824],[-0.5963523312524245,0.3388614015518441],[0.6304875431598258,0.6188130965031582],[-0.7733131950366943,0.3936972243491226],[0.883171914171047,0.2040627814598696]],"y":[0,1,0,1,1,1,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,1,0,0,0,0,1,1,1,0,0,0,0,1,1,1,1,0,1,0,0,1,0,1,1,0,0,0,1,0,0,0,0,0,0,1,1,1,1,0,1,1,1,1,1,1,0,0,1,1,1,1,0,0,1,1,1,1,0,1,0,0,1,0,1,1,0,1,0,1,0,0,1,0,1,0,0,0,0,1]};
+
+  // ------------------------------------------------------------------ make_moons
+  // Port of sklearn.datasets.make_moons: outer moon = class 0, inner moon = class 1, rows shuffled, N(0, noise) added.
+  function mulberry32(a) {
+    return function () {
+      let t = a += 0x6D2B79F5;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  const rng = mulberry32(SEED);
+  function randn() {
+    const u = 1 - rng(), v = rng();                                       // u in (0, 1]
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function makeMoons(n, noise) {
+    const nOut = Math.floor(n / 2), nIn = n - nOut, X = [], y = [];
+    for (let i = 0; i < nOut; i++) { const t = nOut > 1 ? Math.PI * i / (nOut - 1) : 0; X.push([Math.cos(t), Math.sin(t)]); y.push(0); }
+    for (let i = 0; i < nIn; i++) { const t = nIn > 1 ? Math.PI * i / (nIn - 1) : 0; X.push([1 - Math.cos(t), 1 - Math.sin(t) - 0.5]); y.push(1); }
+    for (let i = n - 1; i > 0; i--) {                                      // Fisher-Yates shuffle
+      const j = Math.floor(rng() * (i + 1));
+      [X[i], X[j]] = [X[j], X[i]]; [y[i], y[j]] = [y[j], y[i]];
+    }
+    if (noise > 0) for (const p of X) { p[0] += noise * randn(); p[1] += noise * randn(); }
+    return { X, y };
+  }
+
+  // -------------------------------------------------- DecisionTreeClassifier
+  // Port of scikit-learn's CART as the Python app calls it: DecisionTreeClassifier(criterion, max_depth, random_state=31415)
+  //  - "best" splitter, min_samples_split = 2, min_samples_leaf = 1, max_features = all
+  //  - inputs are rounded to float32, thresholds are midpoints of neighbouring (float32) values
+  //  - Gini: 1 - sum(p^2);  Entropy: -sum(p log p);  split = largest impurity decrease; the first candidate found wins a tie
+  //  - the features are visited in sklearn's own pseudo-random order (xorshift generator seeded from random_state, state kept
+  //    across nodes in depth-first order), so exact ties between x1 and x2 are broken exactly as in Python
+  //  - depth 0 is the root; nodes at depth max_depth are leaves; a leaf predicts its majority class (tie -> class 0)
+  const EPS = 2.220446049250313e-16, FEATURE_THRESHOLD = 1e-7;
+  const SK_SEED = 626286142;      // numpy.random.RandomState(31415).randint(0, 2**31 - 1), the seed sklearn gives its splitter
+
+  function impurity(criterion, a, b) {                                     // a, b = class counts of a node
+    const n = a + b;
+    if (criterion === 'entropy') {
+      let e = 0.0;
+      if (a > 0) { const p = a / n; e -= p * Math.log(p); }
+      if (b > 0) { const p = b / n; e -= p * Math.log(p); }
+      return e;
+    }
+    return 1.0 - (a * a + b * b) / (n * n);
+  }
+
+  function fitTree(X, y, criterion, maxDepth) {
+    const n = X.length, NF = 2;
+    const F = [new Float32Array(n), new Float32Array(n)];
+    for (let i = 0; i < n; i++) { F[0][i] = X[i][0]; F[1][i] = X[i][1]; }
+
+    // sklearn's xorshift generator and the persistent feature bookkeeping of its splitter
+    let rs = SK_SEED >>> 0;
+    const nextRand = () => {
+      if (rs === 0) rs = 1;
+      rs = (rs ^ (rs << 13)) >>> 0; rs = (rs ^ (rs >>> 17)) >>> 0; rs = (rs ^ (rs << 5)) >>> 0;
+      return rs % 2147483648;
+    };
+    const features = [0, 1], constFeatures = [0, 0];
+
+    function nodeSplit(idx, a, b, nKnown) {
+      const m = idx.length;
+      let best = null, bestProxy = -Infinity;
+      let fi = NF, nVisited = 0, nFound = 0, nDrawn = 0, nTotal = nKnown;
+      const swap = (i, j) => { const t = features[i]; features[i] = features[j]; features[j] = t; };
+
+      while (fi > nTotal && (nVisited < NF || nVisited <= nFound + nDrawn)) {
+        nVisited++;
+        let fj = nDrawn + nextRand() % (fi - nFound - nDrawn);              // rand_int(n_drawn_constants, f_i - n_found_constants)
+        if (fj < nKnown) { swap(nDrawn, fj); nDrawn++; continue; }
+        fj += nFound;
+        const f = features[fj], Xf = F[f];
+        const order = Array.from(idx).sort((i, j) => Xf[i] - Xf[j]);
+        const vals = order.map(i => Xf[i]);
+        if (vals[m - 1] <= vals[0] + FEATURE_THRESHOLD) {                    // constant feature in this node
+          swap(fj, nTotal); nFound++; nTotal++; continue;
+        }
+        fi--; swap(fi, fj);
+
+        let l0 = 0, l1 = 0, pPrev = 0, p = 0;
+        while (p < m) {
+          while (p + 1 < m && vals[p + 1] <= vals[p] + FEATURE_THRESHOLD) p++;
+          p++;
+          if (p < m) {
+            for (let k = pPrev; k < p; k++) { if (y[order[k]] === 0) l0++; else l1++; }
+            pPrev = p;
+            const r0 = a - l0, r1 = b - l1, nl = l0 + l1, nr = r0 + r1;
+            // sklearn's split score (same for Gini and Entropy): minus the size-weighted child impurities
+            const proxy = -nr * impurity(criterion, r0, r1) - nl * impurity(criterion, l0, l1);
+            if (proxy > bestProxy) {
+              bestProxy = proxy;
+              let thr = vals[p - 1] / 2.0 + vals[p] / 2.0;
+              if (thr === vals[p] || !isFinite(thr)) thr = vals[p - 1];
+              best = { feature: f, threshold: thr };
+            }
+          }
+        }
+      }
+      // keep the order of the known-constant features, remember the newly found ones (as sklearn does)
+      for (let i = 0; i < nKnown; i++) features[i] = constFeatures[i];
+      for (let i = 0; i < nFound; i++) constFeatures[nKnown + i] = features[nKnown + i];
+      return { best, nConst: nTotal };
+    }
+
+    function build(idx, depth, nConst) {
+      let a = 0, b = 0;
+      for (const i of idx) { if (y[i] === 0) a++; else b++; }
+      const node = { n: idx.length, counts: [a, b], depth };
+      let leaf = depth >= maxDepth || idx.length < 2 || impurity(criterion, a, b) <= EPS;
+      let best = null, nc = nConst;
+      if (!leaf) { const r = nodeSplit(idx, a, b, nConst); best = r.best; nc = r.nConst; if (!best) leaf = true; }
+      if (leaf) { node.leaf = true; node.cls = b > a ? 1 : 0; return node; }
+      const L = [], R = [];
+      for (const i of idx) (F[best.feature][i] <= best.threshold ? L : R).push(i);
+      if (!L.length || !R.length) { node.leaf = true; node.cls = b > a ? 1 : 0; return node; }
+      node.feature = best.feature; node.threshold = best.threshold;
+      node.left = build(L, depth + 1, nc); node.right = build(R, depth + 1, nc);      // left subtree first, as sklearn's stack does
+      return node;
+    }
+    return build(Array.from({ length: n }, (_, i) => i), 0, 0);
+  }
+
+  function predictOne(node, x0, x1) {                                      // inputs rounded to float32, as sklearn does
+    const v = [Math.fround(x0), Math.fround(x1)];
+    while (!node.leaf) node = v[node.feature] <= node.threshold ? node.left : node.right;
+    return node.cls;
+  }
+  const countLeaves = t => t.leaf ? 1 : countLeaves(t.left) + countLeaves(t.right);
+
+  // ------------------------------------------------------------------- state
+  const S = {
+    X: INIT.X, y: INIT.y,
+    n: 100, noise: 0.4,                                                    // values of the two entry boxes (used by Resample)
+    crit: params.get('impurity') === 'entropy' ? 'entropy' : 'gini',
+    depth: Math.min(20, Math.max(1, parseInt(params.get('depth'), 10) || 1)),
+    alpha: Math.min(1, Math.max(0.05, parseFloat(params.get('alpha')) || 0.2)),
+    showData: params.get('data') !== '0',
+    tree: null
+  };
+
+  // ----------------------------------------------------------------- drawing
+  const svg = $('svg'), pa = $('pa');
+  let L = { x0: 0, y0: 0, s: 1 };                                          // plot square in stage px
+  const sx = x => L.x0 + (x - XL) / (XR - XL) * L.s;
+  const sy = y => L.y0 + (YT - y) / (YT - YB) * L.s;
+  const f2 = v => v.toFixed(2);
+
+  function layout() {
+    const W = pa.clientWidth, H = pa.clientHeight, pad = stage.classList.contains('narrow') ? 22 : 30;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const s = Math.max(10, Math.min(W, H) - 2 * pad);
+    L = { x0: (W - s) / 2, y0: (H - s) / 2, s };
+    const c = $('clipRect'); c.setAttribute('x', L.x0); c.setAttribute('y', L.y0); c.setAttribute('width', s); c.setAttribute('height', s);
+  }
+
+  function drawRegions() {
+    const d = ['', ''];
+    (function walk(node, x0, x1, y0, y1) {
+      if (x1 <= x0 || y1 <= y0) return;
+      if (node.leaf) {
+        const l = sx(x0), r = sx(x1), t = sy(y1), b = sy(y0);
+        d[node.cls] += `M${f2(l)} ${f2(t)}H${f2(r)}V${f2(b)}H${f2(l)}Z`;
+        return;
+      }
+      const th = node.threshold;
+      if (node.feature === 0) { walk(node.left, x0, Math.min(th, x1), y0, y1); walk(node.right, Math.max(th, x0), x1, y0, y1); }
+      else                    { walk(node.left, x0, x1, y0, Math.min(th, y1)); walk(node.right, x0, x1, Math.max(th, y0), y1); }
+    })(S.tree, XL, XR, YB, YT);
+    $('reg0').setAttribute('d', d[0]); $('reg1').setAttribute('d', d[1]);
+    $('reg0').setAttribute('fill-opacity', S.alpha); $('reg1').setAttribute('fill-opacity', S.alpha);
+  }
+
+  function drawPoints() {
+    const narrow = stage.classList.contains('narrow');
+    const r = narrow ? 8.5 : 10.5, a = narrow ? 13 : 16, sw = narrow ? 3.6 : 4.4;
+    const k = S.X.length > 400 ? Math.max(0.45, Math.sqrt(400 / S.X.length)) : 1;   // keep very large samples readable
+    let d0 = '', d1 = '';
+    for (let i = 0; i < S.X.length; i++) {
+      const x = sx(S.X[i][0]), y = sy(S.X[i][1]);
+      if (S.y[i] === 0) { const rr = r * k; d0 += `M${f2(x - rr)} ${f2(y)}a${f2(rr)} ${f2(rr)} 0 1 0 ${f2(2 * rr)} 0a${f2(rr)} ${f2(rr)} 0 1 0 ${f2(-2 * rr)} 0`; }
+      else { const aa = a * k; d1 += `M${f2(x - aa)} ${f2(y - aa)}L${f2(x + aa)} ${f2(y + aa)}M${f2(x - aa)} ${f2(y + aa)}L${f2(x + aa)} ${f2(y - aa)}`; }
+    }
+    $('pts0').setAttribute('d', d0); $('pts1').setAttribute('d', d1);
+    $('pts0').setAttribute('stroke-width', sw * k); $('pts1').setAttribute('stroke-width', sw * k);
+    $('pts').style.display = S.showData ? '' : 'none';
+  }
+
+  function refit() { S.tree = fitTree(S.X, S.y, S.crit, S.depth); drawRegions(); }
+  function redraw() { layout(); drawPoints(); drawRegions(); }
+
+  // ---------------------------------------------------------------- controls
+  function setCrit(c) {
+    S.crit = c;
+    $('gini').setAttribute('aria-checked', c === 'gini'); $('entropy').setAttribute('aria-checked', c === 'entropy');
+    if (S.tree) refit();
+  }
+  $('gini').addEventListener('click', () => setCrit('gini'));
+  $('entropy').addEventListener('click', () => setCrit('entropy'));
+
+  const depth = $('depth');
+  function setDepth(d) { S.depth = d; $('lDepth').textContent = 'Max depth = ' + d; refit(); }
+  depth.addEventListener('input', () => setDepth(parseInt(depth.value, 10)));
+
+  $('cData').addEventListener('change', () => { S.showData = $('cData').checked; $('pts').style.display = S.showData ? '' : 'none'; });
+
+  // The entry boxes are read like the Python app does: a valid entry is stored, an invalid one is ignored.
+  const nS = $('nS'), nz = $('nz');
+  const parseN = t => /^\s*\+?\d+\s*$/.test(t) && +t >= 1 && +t <= 5000 ? parseInt(t, 10) : null;
+  const parseNoise = t => /^\s*\+?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$/.test(t) && +t <= 5 ? parseFloat(t) : null;
+  nS.addEventListener('input', () => { const v = parseN(nS.value); if (v === null) nS.classList.add('bad'); else { nS.classList.remove('bad'); S.n = v; } });
+  nz.addEventListener('input', () => { const v = parseNoise(nz.value); if (v === null) nz.classList.add('bad'); else { nz.classList.remove('bad'); S.noise = v; } });
+  nS.addEventListener('blur', () => { nS.value = String(S.n); nS.classList.remove('bad'); });
+  nz.addEventListener('blur', () => { nz.value = String(S.noise); nz.classList.remove('bad'); });
+  for (const e of [nS, nz]) e.addEventListener('keydown', ev => { if (ev.key === 'Enter') e.blur(); });
+
+  $('resample').addEventListener('click', () => {
+    const m = makeMoons(S.n, S.noise);
+    S.X = m.X; S.y = m.y;
+    drawPoints(); refit();
+  });
+
+  // --------------------------------------------------- slide stage setup
+  // Default is a 16:9 slide (1920x1080). Options via the URL:
+  //   ?ratio=4:3   -> 1440x1080      ?ratio=16:10 -> 1728x1080
+  //   ?title=0     -> hide the heading (when the slide already has its own title)
+  //   ?depth=4  ?impurity=entropy  ?alpha=0.35  ?data=0   -> starting state
+  const stage = $('stage');
+  const [ra, rb] = (params.get('ratio') || '16:9').split(/[:x]/).map(Number);
+  const SH = 1080;
+  const SW = (ra > 0 && rb > 0) ? Math.round(SH * ra / rb) : 1920;
+  stage.style.width = SW + 'px';
+  stage.style.height = SH + 'px';
+  stage.classList.toggle('narrow', SW < 1800);
+  if (params.get('title') === '0') document.querySelector('h1').hidden = true;
+
+  let K = 1;
+  function fit() {
+    K = Math.min(window.innerWidth / SW, window.innerHeight / SH);
+    stage.style.transform = `translate(-50%, -50%) scale(${K})`;
+  }
+  window.addEventListener('resize', fit);
+
+  // initial UI state
+  fit();
+  nS.value = String(S.n); nz.value = String(S.noise);
+  depth.value = S.depth; $('lDepth').textContent = 'Max depth = ' + S.depth;
+  $('cData').checked = S.showData;
+  $('gini').setAttribute('aria-checked', S.crit === 'gini'); $('entropy').setAttribute('aria-checked', S.crit === 'entropy');
+  layout(); S.tree = fitTree(S.X, S.y, S.crit, S.depth); drawPoints(); drawRegions();
+
+  // exposed for testing
+  window.dt = { S, fitTree, predictOne, countLeaves, makeMoons, svg, K: () => K };
+})();
+</script>
+</body>
+</html>
